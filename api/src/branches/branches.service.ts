@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { CreateBranchDto } from '../common/dto/create-branch.dto';
+import { UpdateBranchDto } from '../common/dto/update-branch.dto';
 import { ChatsService } from '../chats/chats.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -49,5 +50,16 @@ export class BranchesService {
     }
 
     return branch;
+  }
+
+  async update(id: string, input: UpdateBranchDto) {
+    await this.getOrThrow(id);
+
+    return this.prisma.branch.update({
+      where: { id },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+      },
+    });
   }
 }

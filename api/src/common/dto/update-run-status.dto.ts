@@ -6,5 +6,9 @@ export class UpdateRunStatusDto {
 
   @IsOptional()
   @IsString()
+  workerPhase?: string;
+
+  @IsOptional()
+  @IsString()
   errorText?: string;
 }

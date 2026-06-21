@@ -18,17 +18,22 @@ type WorkspaceTreeNode = {
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list() {
-    return this.prisma.project.findMany({
+  async list() {
+    const projects = await this.prisma.project.findMany({
       include: {
         workspace: true,
         projectMemory: true,
+        userProfile: true,
       },
       orderBy: { updatedAt: 'desc' },
     });
+
+    return await this.ensureUserProfilesForProjects(projects);
   }
 
   create(input: CreateProjectDto) {
+    const defaultUserProfile = this.buildDefaultUserProfile(input.name);
+
     return this.prisma.project.create({
       data: {
         name: input.name,
@@ -50,6 +55,15 @@ export class ProjectsService {
             status: 'ready',
           },
         },
+        userProfile: {
+          create: {
+            name: defaultUserProfile.name,
+            description: defaultUserProfile.description,
+            identityJson: defaultUserProfile.identityJson as Prisma.InputJsonValue,
+            preferencesJson: defaultUserProfile.preferencesJson as Prisma.InputJsonValue,
+            constraintsJson: defaultUserProfile.constraintsJson as Prisma.InputJsonValue,
+          },
+        },
         projectMemory: {
           create: {
             profileJson: {},
@@ -63,6 +77,7 @@ export class ProjectsService {
       include: {
         workspace: true,
         projectMemory: true,
+        userProfile: true,
       },
     });
   }
@@ -73,6 +88,7 @@ export class ProjectsService {
       include: {
         workspace: true,
         projectMemory: true,
+        userProfile: true,
       },
     });
 
@@ -80,7 +96,7 @@ export class ProjectsService {
       throw new NotFoundException(`Project ${id} not found`);
     }
 
-    return project;
+    return await this.ensureUserProfileForProject(project);
   }
 
   async exists(id: string): Promise<void> {
@@ -207,6 +223,17 @@ export class ProjectsService {
     const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
     const currentApiSettings = (currentPreferences.apiSettings ?? {}) as Record<string, unknown>;
 
+    if (input.userProfileId) {
+      const profileExists = await this.prisma.userProfile.findUnique({
+        where: { id: input.userProfileId },
+        select: { id: true },
+      });
+
+      if (!profileExists) {
+        throw new NotFoundException(`User profile ${input.userProfileId} not found`);
+      }
+    }
+
     const updatedPreferences: Record<string, unknown> = {
       ...currentPreferences,
       apiSettings: {
@@ -220,6 +247,9 @@ export class ProjectsService {
       where: { id },
       data: {
         ...(input.defaultModel !== undefined ? { defaultModel: input.defaultModel } : {}),
+        ...(input.userProfileId !== undefined
+          ? { userProfileId: input.userProfileId || null }
+          : {}),
         projectMemory: {
           update: {
             preferencesJson: updatedPreferences as Prisma.InputJsonValue,
@@ -232,8 +262,72 @@ export class ProjectsService {
       include: {
         workspace: true,
         projectMemory: true,
+        userProfile: true,
       },
     });
+  }
+
+  private buildDefaultUserProfile(projectName: string) {
+    return {
+      name: `${projectName} Profile`,
+      description: 'Default personalization profile for this project.',
+      identityJson: {
+        userRole: 'project owner',
+        aboutUser: '',
+      },
+      preferencesJson: {
+        language: 'ru',
+        tone: '',
+        responseFormat: '',
+        codingStyle: '',
+        interactionRules: '',
+      },
+      constraintsJson: {
+        hardConstraints: '',
+        forbiddenActions: '',
+      },
+    };
+  }
+
+  private async ensureUserProfilesForProjects<
+    T extends { id: string; name: string; userProfileId?: string | null; userProfile?: unknown | null }
+  >(projects: T[]) {
+    const result = [];
+    for (const project of projects) {
+      result.push(await this.ensureUserProfileForProject(project));
+    }
+    return result;
+  }
+
+  private async ensureUserProfileForProject<
+    T extends { id: string; name: string; userProfileId?: string | null; userProfile?: unknown | null }
+  >(project: T) {
+    if (project.userProfileId || project.userProfile) {
+      return project;
+    }
+
+    const defaults = this.buildDefaultUserProfile(project.name);
+    const updatedProject = await this.prisma.project.update({
+      where: { id: project.id },
+      data: {
+        userProfile: {
+          create: {
+            name: defaults.name,
+            description: defaults.description,
+            identityJson: defaults.identityJson as Prisma.InputJsonValue,
+            preferencesJson: defaults.preferencesJson as Prisma.InputJsonValue,
+            constraintsJson: defaults.constraintsJson as Prisma.InputJsonValue,
+          },
+        },
+      },
+      include: {
+        workspace: true,
+        projectMemory: true,
+        userProfile: true,
+      },
+    });
+
+    return updatedProject;
   }
 
   private async readDirectoryTree(

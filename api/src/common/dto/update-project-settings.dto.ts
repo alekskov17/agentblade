@@ -15,4 +15,9 @@ export class UpdateProjectSettingsDto {
   @IsString()
   @Length(0, 400)
   apiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 120)
+  userProfileId?: string;
 }

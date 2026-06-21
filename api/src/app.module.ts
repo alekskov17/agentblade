@@ -7,6 +7,8 @@ import { ChatsModule } from './chats/chats.module';
 import { BranchesModule } from './branches/branches.module';
 import { MessagesModule } from './messages/messages.module';
 import { RunsModule } from './runs/runs.module';
+import { UserProfilesModule } from './user-profiles/user-profiles.module';
+import { TasksModule } from './tasks/tasks.module';
 
 @Module({
   imports: [
@@ -18,6 +20,8 @@ import { RunsModule } from './runs/runs.module';
     BranchesModule,
     MessagesModule,
     RunsModule,
+    UserProfilesModule,
+    TasksModule,
   ],
 })
 export class AppModule {}

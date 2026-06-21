@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { CreateRunDto } from '../common/dto/create-run.dto';
+import { UpdateRunAuditDto } from '../common/dto/update-run-audit.dto';
 import { UpdateRunStatusDto } from '../common/dto/update-run-status.dto';
 import { RunsService } from './runs.service';
 
@@ -30,5 +31,13 @@ export class RunsController {
     @Body() body: UpdateRunStatusDto,
   ) {
     return await this.runsService.updateStatus(id, body);
+  }
+
+  @Patch(':id/audit')
+  async updateAudit(
+    @Param('id') id: string,
+    @Body() body: UpdateRunAuditDto,
+  ) {
+    return await this.runsService.updateAudit(id, body);
   }
 }

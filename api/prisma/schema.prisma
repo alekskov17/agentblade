@@ -12,6 +12,7 @@ model Project {
   name                       String
   slug                       String         @unique
   description                String         @default("")
+  userProfileId              String?
   defaultModel               String
   defaultTemperature         Decimal        @db.Decimal(4, 2)
   defaultMaxTokens           Int
@@ -26,9 +27,26 @@ model Project {
   updatedAt                  DateTime       @updatedAt
   workspace                  Workspace?
   projectMemory              ProjectMemory?
+  userProfile                UserProfile?   @relation(fields: [userProfileId], references: [id], onDelete: SetNull)
   chats                      Chat[]
 
+  @@index([userProfileId])
   @@map("projects")
+}
+
+model UserProfile {
+  id              String    @id @default(uuid())
+  name            String
+  description     String    @default("")
+  identityJson    Json
+  preferencesJson Json
+  constraintsJson Json
+  status          String    @default("active")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  projects        Project[]
+
+  @@map("user_profiles")
 }
 
 model Workspace {
@@ -101,10 +119,63 @@ model Branch {
   childBranches                Branch[]  @relation("BranchTree")
   messages                     Message[]
   runs                         Run[]
+  tasks                        Task[]
 
   @@index([chatId, updatedAt])
   @@index([parentBranchId])
   @@map("branches")
+}
+
+model Task {
+  id             String     @id @default(uuid())
+  projectId      String
+  chatId         String
+  branchId       String
+  title          String
+  goal           String     @default("")
+  status         String     @default("active")
+  stage          String     @default("planning")
+  currentStep    String     @default("")
+  expectedAction String     @default("")
+  resultSummary  String     @default("")
+  pauseRequested Boolean    @default(false)
+  pausedFromStage String?
+  pausedFromStatus String?
+  pausedFromCurrentStep String?
+  pausedFromExpectedAction String?
+  pausedAt       DateTime?
+  resumedAt      DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  branch         Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  runs           Run[]
+  steps          TaskStep[]
+
+  @@index([branchId, updatedAt])
+  @@index([projectId, updatedAt])
+  @@index([status, stage])
+  @@map("tasks")
+}
+
+model TaskStep {
+  id             String    @id @default(uuid())
+  taskId         String
+  seqNo          Int
+  title          String
+  description    String    @default("")
+  stage          String
+  status         String    @default("pending")
+  expectedAction String    @default("")
+  outputText     String    @default("")
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  task           Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, seqNo])
+  @@index([taskId, stage, status])
+  @@map("task_steps")
 }
 
 model Message {
@@ -132,7 +203,9 @@ model Run {
   projectId             String
   chatId                String
   branchId              String
+  taskId                String?
   status                String
+  workerPhase           String    @default("queued")
   runMode               String
   model                 String
   temperature           Decimal?  @db.Decimal(4, 2)
@@ -143,6 +216,9 @@ model Run {
   summaryUsed           String    @default("")
   workingMemoryBlockUsed String   @default("")
   projectMemoryBlockUsed String   @default("")
+  taskStateAuditText     String   @default("")
+  taskStepAuditText      String   @default("")
+  taskAuditSource        String   @default("")
   startedAt             DateTime?
   completedAt           DateTime?
   errorText             String?
@@ -150,10 +226,12 @@ model Run {
   updatedAt             DateTime  @updatedAt
   chat                  Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
   branch                Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  task                  Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
   messages              Message[]
 
   @@index([branchId, createdAt])
   @@index([projectId, createdAt])
+  @@index([taskId])
   @@index([status])
   @@map("runs")
 }

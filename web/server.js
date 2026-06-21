@@ -467,11 +467,44 @@ const html = `<!doctype html>
         background: var(--danger);
       }
 
+      .dot.paused,
+      .status-chip.paused {
+        background: var(--line-strong);
+      }
+
       .status-chip {
         width: 10px;
         height: 10px;
         border-radius: 999px;
         background: var(--sage);
+      }
+
+      .state-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 20px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: rgba(255, 251, 244, 0.92);
+        font-size: 11px;
+        line-height: 1;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .state-badge.paused {
+        border-color: var(--line-strong);
+        background: #eee2cf;
+        color: var(--ink);
+      }
+
+      .state-badge.planning {
+        border-color: #d29b5e;
+        background: #f7e8cf;
+        color: #6d4218;
       }
 
       .progress-shell {
@@ -737,6 +770,7 @@ const html = `<!doctype html>
             <div class="section-title">Project Workspace</div>
             <div id="sidebar-subnav" class="subnav">
               <button class="subtab active" data-sidebar-view="files">Files</button>
+              <button class="subtab" data-sidebar-view="profiles">Profiles</button>
               <button class="subtab" data-sidebar-view="memory">Memory</button>
               <button class="subtab" data-sidebar-view="settings">Settings</button>
               <button class="subtab" data-sidebar-view="tasks">Tasks</button>
@@ -835,10 +869,12 @@ const html = `<!doctype html>
       const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
       const state = {
         projects: [],
+        userProfiles: [],
         chats: [],
         branches: [],
         messages: [],
         runs: [],
+        tasks: [],
         workspaceTree: null,
         selectedProjectId: null,
         selectedChatId: null,
@@ -891,6 +927,124 @@ const html = `<!doctype html>
         return items.some((item) => item.id === selectedId) ? selectedId : items[0].id;
       }
 
+      function currentBranchTask() {
+        return state.tasks[0] || null;
+      }
+
+      function taskStageProgress(stage) {
+        if (stage === "planning") {
+          return 20;
+        }
+        if (stage === "execution") {
+          return 55;
+        }
+        if (stage === "validation") {
+          return 85;
+        }
+        if (stage === "done") {
+          return 100;
+        }
+        if (stage === "blocked") {
+          return 35;
+        }
+        if (stage === "paused") {
+          return 52;
+        }
+        if (stage === "failed") {
+          return 100;
+        }
+        return 0;
+      }
+
+      function readText(id) {
+        const node = el(id);
+        return node ? node.value.trim() : "";
+      }
+
+      function profileToForm(profile) {
+        const identity = profile?.identityJson || {};
+        const preferences = profile?.preferencesJson || {};
+        const constraints = profile?.constraintsJson || {};
+
+        return {
+          name: profile?.name || "",
+          description: profile?.description || "",
+          userRole: identity.userRole || "",
+          aboutUser: identity.aboutUser || "",
+          language: preferences.language || "ru",
+          tone: preferences.tone || "",
+          responseFormat: preferences.responseFormat || "",
+          codingStyle: preferences.codingStyle || "",
+          interactionRules: preferences.interactionRules || "",
+          hardConstraints: constraints.hardConstraints || "",
+          forbiddenActions: constraints.forbiddenActions || "",
+        };
+      }
+
+      const profileTemplates = {
+        developer: {
+          name: "Developer",
+          description: "Профиль для продуктовой и прикладной разработки.",
+          userRole: "developer",
+          aboutUser: "Пользователь хочет получать практичные инженерные ответы и рабочие изменения в коде.",
+          language: "ru",
+          tone: "Кратко, по делу, без лишней теории.",
+          responseFormat: "Сначала результат, потом короткое объяснение, при необходимости с кодом и проверкой.",
+          codingStyle: "Чистый код, минимальные изменения, сохранять стиль проекта, думать о тестах и регрессиях.",
+          interactionRules: "Если задача понятна, сразу делать изменения. Уточнять только при реальном риске.",
+          hardConstraints: "Не ломать существующее поведение, не утекать в лишний рефакторинг.",
+          forbiddenActions: "Не удалять пользовательские изменения, не делать разрушительные git-команды.",
+        },
+        architect: {
+          name: "Architect",
+          description: "Профиль для проектирования архитектуры и системных решений.",
+          userRole: "architect",
+          aboutUser: "Пользователь ожидает структурный взгляд, trade-offs и устойчивые технические решения.",
+          language: "ru",
+          tone: "Спокойно, структурно, с акцентом на последствия решений.",
+          responseFormat: "Краткое решение, затем архитектурные варианты, риски и рекомендации.",
+          codingStyle: "Предпочитать расширяемые решения, явные контракты, модульность и наблюдаемость.",
+          interactionRules: "Подсвечивать компромиссы и влияние на масштабирование, поддержку и безопасность.",
+          hardConstraints: "Не предлагать решения без учета текущей архитектуры проекта.",
+          forbiddenActions: "Не делать поспешных радикальных перестроек без явной причины.",
+        },
+        manager: {
+          name: "Manager",
+          description: "Профиль для управления задачами и коммуникации по продукту.",
+          userRole: "manager",
+          aboutUser: "Пользователю важны ясность, контроль статуса, понятные шаги и минимум технического шума.",
+          language: "ru",
+          tone: "Очень понятно, кратко, уверенно, без перегруза терминами.",
+          responseFormat: "Сначала статус или вывод, затем следующие шаги и риски простым языком.",
+          codingStyle: "Если показывается код, то только минимально нужный и с понятным контекстом.",
+          interactionRules: "Помогать принимать решения, разбивать работу на этапы, выделять блокеры.",
+          hardConstraints: "Избегать излишней глубины без запроса на детали.",
+          forbiddenActions: "Не уходить в длинные технические рассуждения без необходимости.",
+        },
+      };
+
+      function fillProfileForm(template) {
+        const mapping = {
+          "profile-name": template.name || "",
+          "profile-description": template.description || "",
+          "profile-user-role": template.userRole || "",
+          "profile-language": template.language || "ru",
+          "profile-about-user": template.aboutUser || "",
+          "profile-tone": template.tone || "",
+          "profile-response-format": template.responseFormat || "",
+          "profile-coding-style": template.codingStyle || "",
+          "profile-interaction-rules": template.interactionRules || "",
+          "profile-hard-constraints": template.hardConstraints || "",
+          "profile-forbidden-actions": template.forbiddenActions || "",
+        };
+
+        Object.entries(mapping).forEach(([id, value]) => {
+          if (el(id)) {
+            el(id).value = value;
+          }
+        });
+      }
+
       function restartBranchPolling() {
         if (branchPollTimer) {
           clearInterval(branchPollTimer);
@@ -913,6 +1067,10 @@ const html = `<!doctype html>
           return "running";
         }
 
+        if (status === "paused") {
+          return "paused";
+        }
+
         if (status === "failed") {
           return "failed";
         }
@@ -920,21 +1078,81 @@ const html = `<!doctype html>
         return "";
       }
 
-      function progressByStatus(status) {
-        if (status === "queued") {
+      function workerPhaseLabel(run) {
+        const phase = run?.workerPhase || (run?.status === "queued" ? "queued" : run?.status === "completed" ? "completed" : run?.status === "failed" ? "failed" : "running");
+
+        if (phase === "queued") {
+          return "В очереди";
+        }
+
+        if (phase === "running") {
+          return "Обработка запроса";
+        }
+
+        if (phase === "saving_audit") {
+          return "Сохраняем audit trail";
+        }
+
+        if (phase === "pause_requested") {
+          return "Пауза запрошена";
+        }
+
+        if (phase === "posting_message") {
+          return "Пишем ответ в чат";
+        }
+
+        if (phase === "updating_task") {
+          return "Обновляем состояние задачи";
+        }
+
+        if (phase === "completed") {
+          return "Завершено";
+        }
+
+        if (phase === "failed") {
+          return "Ошибка";
+        }
+
+        if (phase === "paused") {
+          return "На паузе";
+        }
+
+        return phase;
+      }
+
+      function progressByRun(run) {
+        const phase = run?.workerPhase || run?.status || "queued";
+
+        if (phase === "queued") {
           return 24;
         }
 
-        if (status === "running") {
-          return 68;
+        if (phase === "running") {
+          return 46;
         }
 
-        if (status === "completed") {
+        if (phase === "saving_audit") {
+          return 64;
+        }
+
+        if (phase === "posting_message") {
+          return 80;
+        }
+
+        if (phase === "updating_task") {
+          return 92;
+        }
+
+        if (phase === "completed") {
           return 100;
         }
 
-        if (status === "failed") {
+        if (phase === "failed") {
           return 100;
+        }
+
+        if (phase === "paused" || phase === "pause_requested") {
+          return 52;
         }
 
         return 0;
@@ -948,6 +1166,7 @@ const html = `<!doctype html>
 
       function renderComposerStatus() {
         const node = el("composer-status");
+        const currentTask = currentBranchTask();
         const currentRun = state.runs[0] || null;
 
         if (state.composerState.mode !== "idle") {
@@ -955,10 +1174,20 @@ const html = `<!doctype html>
           return;
         }
 
+        if (currentTask && (currentTask.stage === "paused" || currentTask.status === "paused")) {
+          node.innerHTML = '<span class="dot paused"></span><span>Задача на паузе. Возобнови её, чтобы продолжить выполнение.</span>';
+          return;
+        }
+
+        if (taskNeedsPlanConfirmation(currentTask)) {
+          node.innerHTML = '<span class="dot"></span><span>План готов. Подтверди его, чтобы агент перешёл к выполнению.</span>';
+          return;
+        }
+
         if (currentRun && (currentRun.status === "queued" || currentRun.status === "running")) {
           const text = currentRun.status === "queued"
             ? "Сообщение отправлено. Задача стоит в очереди."
-            : "Агент сейчас обрабатывает сообщение.";
+            : "Агент: " + workerPhaseLabel(currentRun) + ".";
           node.innerHTML = '<span class="dot running"></span><span>' + escapeHtml(text) + '</span>';
           return;
         }
@@ -966,8 +1195,34 @@ const html = `<!doctype html>
         node.innerHTML = '<span>Сообщение будет сразу отправлено агенту и запустит run.</span>';
       }
 
-      function readText(id) {
-        return el(id).value.trim();
+      function taskPausedBadge(task) {
+        if (!task || (task.stage !== "paused" && task.status !== "paused")) {
+          return "";
+        }
+
+        return '<span class="state-badge paused">Paused</span>';
+      }
+
+      function taskNeedsPlanConfirmation(task) {
+        if (!task) {
+          return false;
+        }
+
+        return task.stage === "planning"
+          && task.status === "active"
+          && (task.expectedAction === "user_confirm_plan" || task.expectedAction === "agent_plan");
+      }
+
+      function taskPlanBadge(task) {
+        if (!taskNeedsPlanConfirmation(task)) {
+          return "";
+        }
+
+        return '<span class="state-badge planning">Awaiting Plan Approval</span>';
+      }
+
+      function taskStateBadges(task) {
+        return taskPausedBadge(task) + taskPlanBadge(task);
       }
 
       function arrayToLineText(value) {
@@ -1084,6 +1339,14 @@ const html = `<!doctype html>
 
         if (state.slidePanel.kind === "project-settings") {
           const apiSettings = project.projectMemory?.preferencesJson?.apiSettings || {};
+          const profileOptions = [
+            '<option value="">No profile</option>',
+            ...state.userProfiles.map((profile) =>
+              '<option value="' + escapeHtml(profile.id) + '"'
+              + (project.userProfile?.id === profile.id ? ' selected' : '')
+              + '>' + escapeHtml(profile.name) + '</option>'
+            )
+          ].join("");
           title.textContent = "Project Settings";
           subtitle.textContent = project.name;
           body.innerHTML = '<div class="mini-card">'
@@ -1116,6 +1379,20 @@ const html = `<!doctype html>
             + '</div>'
             + '</div>'
             + '<div class="mini-card">'
+            + '<div class="item-title">Personalization Profile</div>'
+            + '<div class="panel-grid" style="margin-top: 8px;">'
+            + '<div class="form-grid" style="grid-column: 1 / -1;">'
+            + '<div class="section-title">Active Profile</div>'
+            + '<select id="project-user-profile" class="select">' + profileOptions + '</select>'
+            + '<div class="hint">Профиль задает язык, стиль ответа, формат и ограничения пользователя поверх памяти проекта.</div>'
+            + '</div>'
+            + '</div>'
+            + '<div class="row" style="margin-top: 8px;">'
+            + '<button id="project-profile-edit" class="btn secondary">Edit Profile</button>'
+            + '<button id="project-profile-create" class="btn secondary">New Profile</button>'
+            + '</div>'
+            + '</div>'
+            + '<div class="mini-card">'
             + '<div class="item-title">Project Overview</div>'
             + '<div class="kv-grid" style="margin-top: 8px;">'
             + '<div class="kv-row"><div class="kv-label">Name</div><div class="kv-value">' + escapeHtml(project.name) + '</div></div>'
@@ -1128,6 +1405,100 @@ const html = `<!doctype html>
             + '<div class="row"><button id="project-settings-close" class="btn secondary">Close</button><button id="project-settings-save" class="btn">Save Settings</button></div>';
           el("project-settings-close").addEventListener("click", closeSlidePanel);
           el("project-settings-save").addEventListener("click", () => withUiError(saveProjectSettings));
+          el("project-profile-edit").addEventListener("click", () => {
+            const profileId = el("project-user-profile").value;
+            if (!profileId) {
+              setBanner("Select a profile first.", "error");
+              return;
+            }
+            openSlidePanel("user-profile-settings", { profileId });
+          });
+          el("project-profile-create").addEventListener("click", () => {
+            openSlidePanel("user-profile-settings", { create: true });
+          });
+        }
+
+        if (state.slidePanel.kind === "user-profile-settings") {
+          const payload = state.slidePanel.payload || {};
+          const profile = payload.create
+            ? null
+            : state.userProfiles.find((item) => item.id === payload.profileId)
+              || project.userProfile
+              || null;
+          const profileForm = profileToForm(profile);
+
+          title.textContent = profile ? "User Profile Settings" : "Create User Profile";
+          subtitle.textContent = profile ? profile.name : project.name;
+          body.innerHTML = '<div class="mini-card">'
+            + '<div class="item-title">User Personalization</div>'
+            + '<div class="hint" style="margin-top: 4px;">Профиль применяется к каждому запросу и задает стиль работы агента для конкретного пользователя.</div>'
+            + '</div>'
+            + '<div class="mini-card">'
+            + '<div class="item-title">Templates</div>'
+            + '<div class="row" style="margin-top: 8px;">'
+            + '<button class="btn secondary" data-profile-template="developer">Developer</button>'
+            + '<button class="btn secondary" data-profile-template="architect">Architect</button>'
+            + '<button class="btn secondary" data-profile-template="manager">Manager</button>'
+            + '</div>'
+            + '</div>'
+            + '<div class="panel-grid">'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Profile Name</div>'
+            + '<input id="profile-name" class="field" placeholder="Main profile" value="' + escapeHtml(profileForm.name) + '" />'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Description</div>'
+            + '<input id="profile-description" class="field" placeholder="Краткое описание профиля" value="' + escapeHtml(profileForm.description) + '" />'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">User Role</div>'
+            + '<input id="profile-user-role" class="field" placeholder="Например: founder, tech lead, designer" value="' + escapeHtml(profileForm.userRole) + '" />'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Language</div>'
+            + '<input id="profile-language" class="field" placeholder="ru, en" value="' + escapeHtml(profileForm.language) + '" />'
+            + '</div>'
+            + '<div class="form-grid" style="grid-column: 1 / -1;">'
+            + '<div class="section-title">About User</div>'
+            + '<textarea id="profile-about-user" class="textarea" placeholder="Что агенту важно знать о пользователе">' + escapeHtml(profileForm.aboutUser) + '</textarea>'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Tone</div>'
+            + '<textarea id="profile-tone" class="textarea" placeholder="Какой тон общения предпочитает пользователь">' + escapeHtml(profileForm.tone) + '</textarea>'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Response Format</div>'
+            + '<textarea id="profile-response-format" class="textarea" placeholder="Например: кратко, списком, с шагами, с примерами кода">' + escapeHtml(profileForm.responseFormat) + '</textarea>'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Coding Style</div>'
+            + '<textarea id="profile-coding-style" class="textarea" placeholder="Предпочтения по коду, архитектуре, комментариям">' + escapeHtml(profileForm.codingStyle) + '</textarea>'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Interaction Rules</div>'
+            + '<textarea id="profile-interaction-rules" class="textarea" placeholder="Как агент должен вести диалог и принимать решения">' + escapeHtml(profileForm.interactionRules) + '</textarea>'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Hard Constraints</div>'
+            + '<textarea id="profile-hard-constraints" class="textarea" placeholder="Жесткие ограничения: что обязательно учитывать">' + escapeHtml(profileForm.hardConstraints) + '</textarea>'
+            + '</div>'
+            + '<div class="form-grid">'
+            + '<div class="section-title">Forbidden Actions</div>'
+            + '<textarea id="profile-forbidden-actions" class="textarea" placeholder="Что агент не должен делать без согласования">' + escapeHtml(profileForm.forbiddenActions) + '</textarea>'
+            + '</div>'
+            + '</div>';
+          foot.innerHTML = '<div class="hint">Профиль пользователя применяется поверх project memory.</div>'
+            + '<div class="row"><button id="profile-close" class="btn secondary">Close</button><button id="profile-save" class="btn">Save Profile</button></div>';
+          el("profile-close").addEventListener("click", closeSlidePanel);
+          el("profile-save").addEventListener("click", () => withUiError(saveUserProfile));
+          body.querySelectorAll("[data-profile-template]").forEach((node) => {
+            node.addEventListener("click", () => {
+              const template = profileTemplates[node.dataset.profileTemplate];
+              if (template) {
+                fillProfileForm(template);
+              }
+            });
+          });
         }
 
         if (state.slidePanel.kind === "task-detail") {
@@ -1136,6 +1507,7 @@ const html = `<!doctype html>
             closeSlidePanel();
             return;
           }
+          const task = run.task || null;
 
           title.textContent = "Task Detail";
           subtitle.textContent = "Run " + run.id.slice(0, 8);
@@ -1143,6 +1515,7 @@ const html = `<!doctype html>
             + '<div class="mini-card"><div class="item-title">Run State</div>'
             + '<div class="kv-grid" style="margin-top: 8px;">'
             + '<div class="kv-row"><div class="kv-label">Status</div><div class="kv-value">' + escapeHtml(run.status) + '</div></div>'
+            + '<div class="kv-row"><div class="kv-label">Worker Phase</div><div class="kv-value">' + escapeHtml(workerPhaseLabel(run)) + '</div></div>'
             + '<div class="kv-row"><div class="kv-label">Mode</div><div class="kv-value">' + escapeHtml(run.runMode) + '</div></div>'
             + '<div class="kv-row"><div class="kv-label">Model</div><div class="kv-value">' + escapeHtml(run.model) + '</div></div>'
             + '<div class="kv-row"><div class="kv-label">Created</div><div class="kv-value">' + escapeHtml(run.createdAt) + '</div></div>'
@@ -1155,12 +1528,85 @@ const html = `<!doctype html>
             + '<div class="kv-row"><div class="kv-label">Chat</div><div class="kv-value">' + escapeHtml(run.chatId || "n/a") + '</div></div>'
             + '</div></div>'
             + '</div>'
+            + (task
+              ? '<div class="mini-card"><div class="row space-between gap-sm"><div class="item-title">Task State Machine</div>' + taskStateBadges(task) + '</div>'
+                + '<div class="kv-grid" style="margin-top: 8px;">'
+                + '<div class="kv-row"><div class="kv-label">Task</div><div class="kv-value">' + escapeHtml(task.title || "n/a") + '</div></div>'
+                + '<div class="kv-row"><div class="kv-label">Stage</div><div class="kv-value">' + escapeHtml(task.stage || "n/a") + '</div></div>'
+                + '<div class="kv-row"><div class="kv-label">Current step</div><div class="kv-value">' + escapeHtml(task.currentStep || "n/a") + '</div></div>'
+                + '<div class="kv-row"><div class="kv-label">Expected</div><div class="kv-value">' + escapeHtml(task.expectedAction || "n/a") + '</div></div>'
+                + '</div></div>'
+              : '')
+            + '<div class="mini-card"><div class="item-title">Task Audit Trail</div>'
+            + '<div class="kv-grid" style="margin-top: 8px;">'
+            + '<div class="kv-row"><div class="kv-label">Source</div><div class="kv-value">' + escapeHtml(run.taskAuditSource || "n/a") + '</div></div>'
+            + '</div>'
+            + '<div class="section-title" style="margin-top: 10px;">TASK_STATE</div>'
+            + '<div class="preview-box">' + escapeHtml(run.taskStateAuditText || "No TASK_STATE block saved.") + '</div>'
+            + '<div class="section-title" style="margin-top: 10px;">TASK_STEP_UPDATE</div>'
+            + '<div class="preview-box">' + escapeHtml(run.taskStepAuditText || "No TASK_STEP_UPDATE block saved.") + '</div>'
+            + '</div>'
             + '<div class="mini-card"><div class="item-title">Error / Notes</div>'
             + '<div class="hint" style="margin-top: 8px;">' + escapeHtml(run.errorText || "No error recorded.") + '</div>'
             + '</div>';
           foot.innerHTML = '<div class="hint">Detailed run view powered by the universal slide panel.</div>'
             + '<div class="row"><button id="task-detail-close" class="btn secondary">Close</button></div>';
           el("task-detail-close").addEventListener("click", closeSlidePanel);
+        }
+
+        if (state.slidePanel.kind === "task-state-detail") {
+          const task = state.slidePanel.payload;
+          if (!task) {
+            closeSlidePanel();
+            return;
+          }
+          const latestTaskRun = state.runs.find((item) => item.taskId === task.id) || null;
+
+          title.textContent = "Task State Machine";
+          subtitle.textContent = task.title || "Task";
+          body.innerHTML = '<div class="panel-grid">'
+            + '<div class="mini-card"><div class="row space-between gap-sm"><div class="item-title">Task Overview</div>' + taskStateBadges(task) + '</div>'
+            + '<div class="kv-grid" style="margin-top: 8px;">'
+            + '<div class="kv-row"><div class="kv-label">Stage</div><div class="kv-value">' + escapeHtml(task.stage || "n/a") + '</div></div>'
+            + '<div class="kv-row"><div class="kv-label">Status</div><div class="kv-value">' + escapeHtml(task.status || "n/a") + '</div></div>'
+            + '<div class="kv-row"><div class="kv-label">Pause Requested</div><div class="kv-value">' + (task.pauseRequested ? "yes" : "no") + '</div></div>'
+            + '<div class="kv-row"><div class="kv-label">Current step</div><div class="kv-value">' + escapeHtml(task.currentStep || "n/a") + '</div></div>'
+            + '<div class="kv-row"><div class="kv-label">Expected</div><div class="kv-value">' + escapeHtml(task.expectedAction || "n/a") + '</div></div>'
+            + '</div></div>'
+            + '<div class="mini-card"><div class="item-title">Goal</div>'
+            + '<div class="hint" style="margin-top: 8px;">' + escapeHtml(task.goal || "No goal provided.") + '</div>'
+            + '</div>'
+            + (task.resultSummary
+              ? '<div class="mini-card"><div class="item-title">Result Summary</div>'
+                + '<div class="preview-box">' + escapeHtml(task.resultSummary) + '</div></div>'
+              : '')
+            + (latestTaskRun
+              ? '<div class="mini-card"><div class="item-title">Latest Run Audit</div>'
+                + '<div class="kv-grid" style="margin-top: 8px;">'
+                + '<div class="kv-row"><div class="kv-label">Run</div><div class="kv-value">' + escapeHtml(latestTaskRun.id.slice(0, 8)) + '</div></div>'
+                + '<div class="kv-row"><div class="kv-label">Source</div><div class="kv-value">' + escapeHtml(latestTaskRun.taskAuditSource || "n/a") + '</div></div>'
+                + '</div>'
+                + '<div class="section-title" style="margin-top: 10px;">TASK_STATE</div>'
+                + '<div class="preview-box">' + escapeHtml(latestTaskRun.taskStateAuditText || "No TASK_STATE block saved.") + '</div>'
+                + '<div class="section-title" style="margin-top: 10px;">TASK_STEP_UPDATE</div>'
+                + '<div class="preview-box">' + escapeHtml(latestTaskRun.taskStepAuditText || "No TASK_STEP_UPDATE block saved.") + '</div>'
+                + '</div>'
+              : '')
+            + '</div>'
+            + '<div class="mini-card"><div class="item-title">Steps</div>'
+            + '<div style="margin-top: 8px;">' + renderTaskStepsMarkup(task) + '</div>'
+            + '</div>';
+          foot.innerHTML = '<div class="hint">Manage the task state machine directly from this panel.</div>'
+            + '<div class="row"><button id="task-state-close" class="btn secondary">Close</button>' + (taskNeedsPlanConfirmation(task) ? '<button id="task-state-confirm" class="btn">Confirm Plan</button>' : '') + '<button id="task-state-execution" class="btn secondary">Back To Execution</button><button id="task-state-blocked" class="btn secondary">Blocked</button><button id="task-state-pause" class="btn secondary">' + (task.status === "paused" ? 'Pause Requested' : 'Pause') + '</button><button id="task-state-resume" class="btn secondary">Resume</button><button id="task-state-done" class="btn">Done</button></div>';
+          el("task-state-close").addEventListener("click", closeSlidePanel);
+          if (taskNeedsPlanConfirmation(task)) {
+            el("task-state-confirm").addEventListener("click", () => withUiError(() => confirmTaskPlan(task.id)));
+          }
+          el("task-state-execution").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "execution")));
+          el("task-state-blocked").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "blocked")));
+          el("task-state-pause").addEventListener("click", () => withUiError(() => pauseTask(task.id)));
+          el("task-state-resume").addEventListener("click", () => withUiError(() => resumeTask(task.id)));
+          el("task-state-done").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "done")));
         }
 
         if (state.slidePanel.kind === "file-preview") {
@@ -1307,6 +1753,165 @@ const html = `<!doctype html>
         await refreshBranchScope();
       }
 
+      async function renameBranch(branchId) {
+        const branch = state.branches.find((item) => item.id === branchId);
+        if (!branch) {
+          throw new Error("Branch not found.");
+        }
+
+        const nextTitle = window.prompt("New branch title", branch.title || "");
+        if (nextTitle === null) {
+          return;
+        }
+
+        const title = nextTitle.trim();
+        if (title.length < 2) {
+          throw new Error("Branch title must be at least 2 characters.");
+        }
+
+        await request("/branches/" + branchId, {
+          method: "PATCH",
+          body: JSON.stringify({
+            title,
+          }),
+        });
+
+        await refreshChatScope();
+        await refreshBranchScope();
+      }
+
+      async function updateTaskStage(taskId, stage) {
+        const stagePayload = stage === "done"
+          ? {
+              stage: "done",
+              status: "done",
+              currentStep: "Task completed.",
+              expectedAction: "none",
+            }
+          : stage === "blocked"
+            ? {
+                stage: "blocked",
+                status: "blocked",
+                currentStep: "Task is blocked and requires attention.",
+                expectedAction: "resolve_blocker",
+              }
+            : {
+                stage: "execution",
+                status: "active",
+                currentStep: "Continue execution after validation or unblock.",
+                expectedAction: "agent_execute",
+              };
+
+        await request("/tasks/" + taskId, {
+          method: "PATCH",
+          body: JSON.stringify(stagePayload),
+        });
+
+        await refreshBranchScope();
+      }
+
+      async function pauseTask(taskId) {
+        await request("/tasks/" + taskId + "/pause", {
+          method: "POST",
+        });
+        await refreshBranchScope();
+      }
+
+      async function startContinuationRun(taskId) {
+        if (!state.selectedProjectId || !state.selectedChatId || !state.selectedBranchId) {
+          return;
+        }
+
+        const latestRun = state.runs[0] || null;
+        if (!latestRun || latestRun.taskId !== taskId || latestRun.status !== "paused") {
+          return;
+        }
+
+        setComposerState("queued", "Задача возобновлена. Продолжаем выполнение...");
+        await request("/runs", {
+          method: "POST",
+          body: JSON.stringify({
+            projectId: state.selectedProjectId,
+            chatId: state.selectedChatId,
+            branchId: state.selectedBranchId
+          })
+        });
+        setComposerState("running", "Агент продолжает выполнение после паузы...");
+      }
+
+      async function resumeTask(taskId) {
+        await request("/tasks/" + taskId + "/resume", {
+          method: "POST",
+        });
+        await startContinuationRun(taskId);
+        await refreshBranchScope();
+        setTimeout(() => {
+          refreshBranchScope({ silent: true }).catch((error) => setBanner(error.message || "Run refresh failed"));
+        }, 700);
+      }
+
+      async function confirmTaskPlan(taskId) {
+        const task = state.tasks.find((item) => item.id === taskId) || currentBranchTask();
+        if (!task) {
+          throw new Error("Task not found.");
+        }
+
+        if (!state.selectedProjectId || !state.selectedChatId || !state.selectedBranchId) {
+          throw new Error("Choose project, chat and branch first.");
+        }
+
+        await request("/tasks/" + taskId, {
+          method: "PATCH",
+          body: JSON.stringify({
+            stage: "execution",
+            status: "active",
+            currentStep: "Execute the approved plan and produce the result.",
+            expectedAction: "agent_execute"
+          }),
+        });
+
+        await request("/messages", {
+          method: "POST",
+          body: JSON.stringify({
+            branchId: state.selectedBranchId,
+            role: "user",
+            contentText: "План подтвержден. Переходи к выполнению."
+          })
+        });
+
+        setComposerState("queued", "План подтвержден. Запускаем выполнение...");
+        await request("/runs", {
+          method: "POST",
+          body: JSON.stringify({
+            projectId: state.selectedProjectId,
+            chatId: state.selectedChatId,
+            branchId: state.selectedBranchId
+          })
+        });
+
+        setComposerState("running", "Агент выполняет подтвержденный план...");
+        await refreshBranchScope();
+        setTimeout(() => {
+          refreshBranchScope({ silent: true }).catch((error) => setBanner(error.message || "Run refresh failed"));
+        }, 700);
+      }
+
+      function renderTaskStepsMarkup(task) {
+        const steps = task?.steps || [];
+        if (!steps.length) {
+          return '<div class="empty">No task steps yet.</div>';
+        }
+
+        return steps.map((step) => \`
+          <div class="run">
+            <div class="run-title">Step \${step.seqNo}: \${escapeHtml(step.title)}</div>
+            <div class="run-meta">stage: \${escapeHtml(step.stage)} | status: \${escapeHtml(step.status)}</div>
+            <div class="run-meta">expected: \${escapeHtml(step.expectedAction || "n/a")}</div>
+            \${step.outputText ? '<div class="hint" style="margin-top: 6px;">' + escapeHtml(step.outputText) + '</div>' : ''}
+          </div>
+        \`).join("");
+      }
+
       async function request(path, options = {}) {
         const response = await fetch(\`\${apiBaseUrl}\${path}\`, {
           headers: {
@@ -1386,12 +1991,23 @@ const html = `<!doctype html>
           <div class="subtle">\${escapeHtml(project.description || "Описание пока не заполнено.")}</div>
           <div class="hint" style="margin-top: 12px;">
             Model: \${escapeHtml(project.defaultModel)}<br />
+            Profile: \${escapeHtml(project.userProfile?.name || "none")}<br />
             Policy: \${escapeHtml(project.policyMode)}<br />
             Context: \${escapeHtml(project.defaultContextStrategy)}
           </div>
-          <button id="open-project-settings" class="btn secondary" style="margin-top: 8px;">Open Project Settings</button>
+          <div class="row" style="margin-top: 8px;">
+            <button id="open-project-settings" class="btn secondary">Open Project Settings</button>
+            <button id="open-user-profile" class="btn secondary">Open User Profile</button>
+          </div>
         \`;
         el("open-project-settings").addEventListener("click", () => openSlidePanel("project-settings"));
+        el("open-user-profile").addEventListener("click", () => {
+          if (project.userProfile?.id) {
+            openSlidePanel("user-profile-settings", { profileId: project.userProfile.id });
+            return;
+          }
+          openSlidePanel("user-profile-settings", { create: true });
+        });
       }
 
       function renderWorkspacePanel() {
@@ -1410,6 +2026,7 @@ const html = `<!doctype html>
         const memory = project.projectMemory || {};
         const workspace = project.workspace || {};
         const recentRuns = state.runs.slice(0, 3);
+        const recentTasks = state.tasks.slice(0, 5);
 
         if (state.sidebarView === "memory") {
           const decisionsCount = Array.isArray(memory.projectDecisionsJson) ? memory.projectDecisionsJson.length : 0;
@@ -1438,6 +2055,69 @@ const html = `<!doctype html>
           return;
         }
 
+        if (state.sidebarView === "profiles") {
+          const activeProfileId = project.userProfile?.id || "";
+          const profileCards = state.userProfiles.length
+            ? state.userProfiles.map((profile) => \`
+                <div class="mini-card">
+                  <div class="row space-between gap-sm">
+                    <div>
+                      <div class="item-title">\${escapeHtml(profile.name)}</div>
+                      <div class="item-meta">\${escapeHtml(profile.description || "No description")}</div>
+                    </div>
+                    <div class="hint">\${profile.id === activeProfileId ? "active" : ""}</div>
+                  </div>
+                  <div class="row" style="margin-top: 8px;">
+                    <button class="btn secondary" data-profile-open="\${profile.id}">Open</button>
+                    <button class="btn secondary" data-profile-assign="\${profile.id}">Use In Project</button>
+                  </div>
+                </div>
+              \`).join("")
+            : '<div class="empty">Профилей пока нет.</div>';
+
+          root.innerHTML = \`
+            <div class="mini-card">
+              <div class="item-title">User Profiles</div>
+              <div class="hint" style="margin-top: 8px;">Профиль пользователя задает язык, стиль, формат ответа и ограничения поверх памяти проекта.</div>
+              <div class="row" style="margin-top: 8px;">
+                <button id="profiles-create" class="btn">New Profile</button>
+              </div>
+            </div>
+            \${profileCards}
+          \`;
+
+          if (el("profiles-create")) {
+            el("profiles-create").addEventListener("click", () => openSlidePanel("user-profile-settings", { create: true }));
+          }
+
+          root.querySelectorAll("[data-profile-open]").forEach((node) => {
+            node.addEventListener("click", () => {
+              openSlidePanel("user-profile-settings", { profileId: node.dataset.profileOpen });
+            });
+          });
+
+          root.querySelectorAll("[data-profile-assign]").forEach((node) => {
+            node.addEventListener("click", () => {
+              withUiError(async () => {
+                const updatedProject = await request("/projects/" + project.id + "/settings", {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    userProfileId: node.dataset.profileAssign,
+                  }),
+                });
+
+                state.projects = state.projects.map((item) =>
+                  item.id === project.id ? updatedProject : item
+                );
+                renderProjectDetail();
+                renderWorkspacePanel();
+                setBanner("Profile attached to project.", "success");
+              });
+            });
+          });
+          return;
+        }
+
         if (state.sidebarView === "settings") {
           root.innerHTML = \`
             <div class="mini-card">
@@ -1463,15 +2143,51 @@ const html = `<!doctype html>
         }
 
         if (state.sidebarView === "tasks") {
-          root.innerHTML = recentRuns.length
-            ? recentRuns.map((run) => \`
+          root.innerHTML = recentTasks.length
+            ? recentTasks.map((task) => \`
                 <div class="mini-card">
-                  <div class="item-title">Run \${escapeHtml(run.id.slice(0, 8))}</div>
-                  <div class="item-meta">status: \${escapeHtml(run.status)} | model: \${escapeHtml(run.model)}</div>
-                  <div class="hint" style="margin-top: 8px;">created: \${escapeHtml(run.createdAt)}</div>
+                  <div class="row space-between gap-sm"><div class="item-title">\${escapeHtml(task.title)}</div>\${taskStateBadges(task)}</div>
+                  <div class="item-meta">stage: \${escapeHtml(task.stage)} | status: \${escapeHtml(task.status)}</div>
+                  <div class="hint" style="margin-top: 8px;">current: \${escapeHtml(task.currentStep || "n/a")}</div>
+                  <div class="row" style="margin-top: 8px;">
+                    <button class="btn secondary" data-task-open="\${task.id}">Open</button>
+                    \${taskNeedsPlanConfirmation(task) ? '<button class="btn" data-task-confirm="' + task.id + '">Confirm Plan</button>' : ''}
+                    <button class="btn secondary" data-task-pause="\${task.id}">Pause</button>
+                    <button class="btn secondary" data-task-resume="\${task.id}">Resume</button>
+                    <button class="btn secondary" data-task-done="\${task.id}">Done</button>
+                    <button class="btn secondary" data-task-blocked="\${task.id}">Blocked</button>
+                    <button class="btn secondary" data-task-execution="\${task.id}">Back To Execution</button>
+                  </div>
                 </div>
               \`).join("")
             : '<div class="empty">Для проекта пока нет задач в выбранной ветке.</div>';
+
+          root.querySelectorAll("[data-task-open]").forEach((node) => {
+            node.addEventListener("click", () => {
+              const task = state.tasks.find((item) => item.id === node.dataset.taskOpen);
+              if (task) {
+                openSlidePanel("task-state-detail", task);
+              }
+            });
+          });
+          root.querySelectorAll("[data-task-confirm]").forEach((node) => {
+            node.addEventListener("click", () => withUiError(() => confirmTaskPlan(node.dataset.taskConfirm)));
+          });
+          root.querySelectorAll("[data-task-done]").forEach((node) => {
+            node.addEventListener("click", () => withUiError(() => updateTaskStage(node.dataset.taskDone, "done")));
+          });
+          root.querySelectorAll("[data-task-pause]").forEach((node) => {
+            node.addEventListener("click", () => withUiError(() => pauseTask(node.dataset.taskPause)));
+          });
+          root.querySelectorAll("[data-task-resume]").forEach((node) => {
+            node.addEventListener("click", () => withUiError(() => resumeTask(node.dataset.taskResume)));
+          });
+          root.querySelectorAll("[data-task-blocked]").forEach((node) => {
+            node.addEventListener("click", () => withUiError(() => updateTaskStage(node.dataset.taskBlocked, "blocked")));
+          });
+          root.querySelectorAll("[data-task-execution]").forEach((node) => {
+            node.addEventListener("click", () => withUiError(() => updateTaskStage(node.dataset.taskExecution, "execution")));
+          });
           return;
         }
 
@@ -1546,7 +2262,10 @@ const html = `<!doctype html>
 
         root.innerHTML = state.branches.map((branch) => \`
           <div class="item \${branch.id === state.selectedBranchId ? "active" : ""}" data-branch-id="\${branch.id}">
-            <div class="item-title">\${escapeHtml(branch.title)}</div>
+            <div class="row space-between gap-sm">
+              <div class="item-title">\${escapeHtml(branch.title)}</div>
+              <button class="icon-btn" data-branch-rename="\${branch.id}" title="Rename branch">✎</button>
+            </div>
             <div class="item-meta">messages: \${branch.messageCount} | status: \${escapeHtml(branch.status)}</div>
           </div>
         \`).join("");
@@ -1557,6 +2276,13 @@ const html = `<!doctype html>
             state.messagesView.initialized = false;
             state.messagesView.lastMessageKey = "";
             withUiError(() => refreshBranchScope());
+          });
+        });
+
+        root.querySelectorAll("[data-branch-rename]").forEach((node) => {
+          node.addEventListener("click", (event) => {
+            event.stopPropagation();
+            withUiError(() => renameBranch(node.dataset.branchRename));
           });
         });
       }
@@ -1638,6 +2364,7 @@ const html = `<!doctype html>
 
       function renderRuns() {
         const root = el("runs");
+        const task = currentBranchTask();
 
         if (!state.selectedBranchId) {
           root.innerHTML = '<div class="empty">Справа будет таймлайн выполнения после выбора ветки.</div>';
@@ -1645,24 +2372,46 @@ const html = `<!doctype html>
           return;
         }
 
-        if (!state.runs.length) {
-          root.innerHTML = '<div class="empty">У текущей ветки пока нет run-ов.</div>';
+        if (!task && !state.runs.length) {
+          root.innerHTML = '<div class="empty">У текущей ветки пока нет задачи и run-ов.</div>';
           renderTaskStatus();
           return;
         }
 
-        root.innerHTML = state.runs.map((run) => \`
+        const taskCard = task ? \`
+          <div class="mini-card">
+            <div class="row space-between gap-sm"><div class="item-title">\${escapeHtml(task.title)}</div>\${taskStateBadges(task)}</div>
+            <div class="item-meta">stage: \${escapeHtml(task.stage)} | status: \${escapeHtml(task.status)}</div>
+            <div class="hint" style="margin-top: 8px;">step: \${escapeHtml(task.currentStep || "n/a")}</div>
+            <div class="hint" style="margin-top: 4px;">expected: \${escapeHtml(task.expectedAction || "n/a")}</div>
+            <div class="row" style="margin-top: 8px;">
+              <button class="btn secondary" data-current-task-open="\${task.id}">Open Task</button>
+              \${taskNeedsPlanConfirmation(task) ? '<button class="btn" data-task-confirm="' + task.id + '">Confirm Plan</button>' : ''}
+              <button class="btn secondary" data-task-pause="\${task.id}">Pause</button>
+              <button class="btn secondary" data-task-resume="\${task.id}">Resume</button>
+              <button class="btn secondary" data-task-status="done">Done</button>
+              <button class="btn secondary" data-task-status="blocked">Blocked</button>
+              <button class="btn secondary" data-task-status="execution">Back To Execution</button>
+            </div>
+          </div>
+          \${renderTaskStepsMarkup(task)}
+        \` : '';
+
+        const runsMarkup = state.runs.map((run) => \`
           <div class="run" data-run-id="\${run.id}">
             <div class="run-title">Run \${escapeHtml(run.id.slice(0, 8))}</div>
             <div class="status-label" style="margin-bottom: 8px;">
               <span class="status-chip \${runStatusClass(run.status)}"></span>
               <span>\${escapeHtml(run.status)}</span>
             </div>
+            <div class="run-meta">phase: \${escapeHtml(workerPhaseLabel(run))}</div>
             <div class="run-meta">mode: \${escapeHtml(run.runMode)}</div>
             <div class="run-meta">model: \${escapeHtml(run.model)}</div>
             <div class="run-meta">created: \${escapeHtml(run.createdAt)}</div>
           </div>
         \`).join("");
+
+        root.innerHTML = taskCard + (runsMarkup || '<div class="empty">Run-ов для текущей задачи пока нет.</div>');
 
         root.querySelectorAll("[data-run-id]").forEach((node) => {
           node.addEventListener("click", () => {
@@ -1673,10 +2422,37 @@ const html = `<!doctype html>
           });
         });
 
+        root.querySelectorAll("[data-current-task-open]").forEach((node) => {
+          node.addEventListener("click", () => {
+            if (task) {
+              openSlidePanel("task-state-detail", task);
+            }
+          });
+        });
+        root.querySelectorAll("[data-task-confirm]").forEach((node) => {
+          node.addEventListener("click", () => withUiError(() => confirmTaskPlan(node.dataset.taskConfirm)));
+        });
+
+        root.querySelectorAll("[data-task-status]").forEach((node) => {
+          node.addEventListener("click", () => {
+            if (!task) {
+              return;
+            }
+            withUiError(() => updateTaskStage(task.id, node.dataset.taskStatus));
+          });
+        });
+        root.querySelectorAll("[data-task-pause]").forEach((node) => {
+          node.addEventListener("click", () => withUiError(() => pauseTask(node.dataset.taskPause)));
+        });
+        root.querySelectorAll("[data-task-resume]").forEach((node) => {
+          node.addEventListener("click", () => withUiError(() => resumeTask(node.dataset.taskResume)));
+        });
+
         renderTaskStatus();
       }
 
       function renderTaskStatus() {
+        const task = currentBranchTask();
         const currentRun = state.runs[0] || null;
         const taskTitle = el("task-title");
         const taskSubtitle = el("task-subtitle");
@@ -1685,8 +2461,8 @@ const html = `<!doctype html>
         const taskProgress = el("task-progress");
         const taskHint = el("task-hint");
 
-        if (!currentRun) {
-          taskTitle.textContent = "No active run";
+        if (!task && !currentRun) {
+          taskTitle.textContent = "No active task";
           taskSubtitle.textContent = "Запусти run для текущей ветки проекта.";
           taskDot.className = "dot";
           taskStatus.textContent = "idle";
@@ -1695,17 +2471,35 @@ const html = `<!doctype html>
           return;
         }
 
+        if (task) {
+          taskTitle.innerHTML = escapeHtml(task.title) + taskStateBadges(task);
+          taskSubtitle.textContent = \`stage: \${task.stage} | step: \${task.currentStep || "n/a"}\`;
+          taskDot.className = \`dot \${runStatusClass(task.status === "done" ? "completed" : task.status === "failed" ? "failed" : task.status === "blocked" ? "queued" : task.status === "paused" ? "paused" : currentRun?.status || "queued")}\`;
+          taskStatus.textContent = task.stage;
+          taskProgress.style.width = \`\${taskStageProgress(task.stage)}%\`;
+          taskHint.textContent = task.status === "paused"
+            ? "Задача на паузе. Resume восстановит текущий контекст и шаг."
+            : taskNeedsPlanConfirmation(task)
+            ? "План сформирован. Подтверди его, чтобы агент начал выполнение."
+            : currentRun && (currentRun.status === "queued" || currentRun.status === "running")
+            ? \`Worker phase: \${workerPhaseLabel(currentRun)} | expected: \${task.expectedAction || "n/a"}\`
+            : \`Expected action: \${task.expectedAction || "n/a"}\`;
+          return;
+        }
+
         taskTitle.textContent = \`Run \${currentRun.id.slice(0, 8)}\`;
-        taskSubtitle.textContent = \`mode: \${currentRun.runMode} | model: \${currentRun.model}\`;
+        taskSubtitle.textContent = \`phase: \${workerPhaseLabel(currentRun)} | model: \${currentRun.model}\`;
         taskDot.className = \`dot \${runStatusClass(currentRun.status)}\`;
-        taskStatus.textContent = currentRun.status;
-        taskProgress.style.width = \`\${progressByStatus(currentRun.status)}%\`;
+        taskStatus.textContent = currentRun.status === "running" ? workerPhaseLabel(currentRun) : currentRun.status;
+        taskProgress.style.width = \`\${progressByRun(currentRun)}%\`;
         taskHint.textContent = currentRun.status === "completed"
           ? "Worker завершил задачу и записал результат в чат."
+          : currentRun.status === "paused"
+            ? "Run остановлен паузой. После Resume можно продолжить задачу с сохранённым контекстом."
           : currentRun.status === "failed"
             ? "Run завершился ошибкой. Проверь очередь, worker и sandbox."
             : currentRun.status === "running"
-              ? "Worker сейчас обрабатывает задачу."
+              ? "Worker сейчас на этапе: " + workerPhaseLabel(currentRun) + "."
               : "Задача поставлена в очередь и ждёт worker.";
       }
 
@@ -1754,6 +2548,80 @@ const html = `<!doctype html>
         setBanner("Project memory saved.", "success");
       }
 
+      async function saveUserProfile() {
+        const panelPayload = state.slidePanel.payload || {};
+        const existingProfile = panelPayload.create
+          ? null
+          : state.userProfiles.find((item) => item.id === panelPayload.profileId) || null;
+        const name = readText("profile-name");
+
+        if (name.length < 2) {
+          throw new Error("Profile name must be at least 2 characters.");
+        }
+
+        const body = {
+          name,
+          description: readText("profile-description"),
+          identityJson: {
+            userRole: readText("profile-user-role"),
+            aboutUser: readText("profile-about-user"),
+          },
+          preferencesJson: {
+            language: readText("profile-language") || "ru",
+            tone: readText("profile-tone"),
+            responseFormat: readText("profile-response-format"),
+            codingStyle: readText("profile-coding-style"),
+            interactionRules: readText("profile-interaction-rules"),
+          },
+          constraintsJson: {
+            hardConstraints: readText("profile-hard-constraints"),
+            forbiddenActions: readText("profile-forbidden-actions"),
+          },
+        };
+
+        let savedProfile;
+        if (existingProfile) {
+          savedProfile = await request("/user-profiles/" + existingProfile.id, {
+            method: "PATCH",
+            body: JSON.stringify(body),
+          });
+          state.userProfiles = state.userProfiles.map((item) =>
+            item.id === savedProfile.id ? savedProfile : item
+          );
+          state.projects = state.projects.map((item) =>
+            item.userProfile?.id === savedProfile.id ? { ...item, userProfile: savedProfile } : item
+          );
+        } else {
+          savedProfile = await request("/user-profiles", {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
+          state.userProfiles = [savedProfile, ...state.userProfiles];
+
+          const project = state.projects.find((item) => item.id === state.selectedProjectId);
+          if (project) {
+            const updatedProject = await request("/projects/" + project.id + "/settings", {
+              method: "PATCH",
+              body: JSON.stringify({
+                userProfileId: savedProfile.id,
+              }),
+            });
+
+            state.projects = state.projects.map((item) =>
+              item.id === project.id ? updatedProject : item
+            );
+          }
+        }
+
+        state.slidePanel.payload = {
+          profileId: savedProfile.id,
+        };
+        renderProjectDetail();
+        renderWorkspacePanel();
+        renderSlidePanel();
+        setBanner("User profile saved.", "success");
+      }
+
       async function saveProjectSettings() {
         const project = state.projects.find((item) => item.id === state.selectedProjectId);
         if (!project) {
@@ -1766,6 +2634,7 @@ const html = `<!doctype html>
             defaultModel: el("project-default-model").value,
             apiProvider: el("project-api-provider").value,
             apiKey: el("project-api-key").value.trim(),
+            userProfileId: el("project-user-profile").value,
           }),
         });
 
@@ -1776,6 +2645,11 @@ const html = `<!doctype html>
         renderWorkspacePanel();
         renderSlidePanel();
         setBanner("Project settings saved.", "success");
+      }
+
+      async function loadUserProfiles() {
+        const response = await request("/user-profiles");
+        state.userProfiles = response.items || [];
       }
 
       async function loadProjects() {
@@ -1798,6 +2672,7 @@ const html = `<!doctype html>
           state.branches = [];
           state.messages = [];
           state.runs = [];
+          state.tasks = [];
           renderChats();
           renderBranches();
           renderMessages();
@@ -1829,6 +2704,7 @@ const html = `<!doctype html>
           state.branches = [];
           state.messages = [];
           state.runs = [];
+          state.tasks = [];
           renderBranches();
           renderMessages();
           renderRuns();
@@ -1855,6 +2731,7 @@ const html = `<!doctype html>
         if (!state.selectedBranchId) {
           state.messages = [];
           state.runs = [];
+          state.tasks = [];
           renderMessages();
           renderRuns();
           restartBranchPolling();
@@ -1863,14 +2740,16 @@ const html = `<!doctype html>
           return;
         }
 
-        const [messagesResponse, runsResponse, branch] = await Promise.all([
+        const [messagesResponse, runsResponse, tasksResponse, branch] = await Promise.all([
           request(\`/messages?branchId=\${state.selectedBranchId}\`),
           request(\`/runs?branchId=\${state.selectedBranchId}\`),
+          request(\`/tasks?branchId=\${state.selectedBranchId}\`),
           request(\`/branches/\${state.selectedBranchId}\`)
         ]);
 
         state.messages = messagesResponse.items || [];
         state.runs = runsResponse.items || [];
+        state.tasks = tasksResponse.items || [];
         state.branches = state.branches.map((item) => item.id === branch.id ? branch : item);
 
         renderBranches();
@@ -1908,6 +2787,7 @@ const html = `<!doctype html>
         });
 
         state.selectedProjectId = project.id;
+        await loadUserProfiles();
         await loadProjects();
         await refreshProjectScope();
         if (state.selectedChatId) {
@@ -1973,6 +2853,10 @@ const html = `<!doctype html>
         if (!state.selectedProjectId || !state.selectedChatId) {
           throw new Error("Choose project, chat and branch first.");
         }
+        const task = currentBranchTask();
+        if (task && (task.stage === "paused" || task.status === "paused")) {
+          throw new Error("Task is paused. Resume it before sending the next message to the agent.");
+        }
 
         const contentText = el("message-input").value.trim();
         if (!contentText) {
@@ -2011,6 +2895,10 @@ const html = `<!doctype html>
       async function createRun() {
         if (!state.selectedProjectId || !state.selectedChatId || !state.selectedBranchId) {
           throw new Error("Choose project, chat and branch first.");
+        }
+        const task = currentBranchTask();
+        if (task && (task.stage === "paused" || task.status === "paused")) {
+          throw new Error("Task is paused. Resume it before starting a new run.");
         }
 
         setComposerState("queued", "Запускаем повторную обработку...");
@@ -2054,6 +2942,7 @@ const html = `<!doctype html>
       });
       el("refresh-all").addEventListener("click", () =>
         withUiError(async () => {
+          await loadUserProfiles();
           await loadProjects();
           await refreshProjectScope();
           if (state.selectedChatId) {
@@ -2068,6 +2957,7 @@ const html = `<!doctype html>
 
       (async () => {
         await withUiError(async () => {
+          await loadUserProfiles();
           await loadProjects();
           await refreshProjectScope();
           if (state.selectedChatId) {
