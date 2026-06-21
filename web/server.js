@@ -1101,6 +1101,14 @@ const html = `<!doctype html>
           return "Пишем ответ в чат";
         }
 
+        if (phase === "validating_result") {
+          return "Проверяем результат";
+        }
+
+        if (phase === "posting_validation") {
+          return "Пишем результат проверки";
+        }
+
         if (phase === "updating_task") {
           return "Обновляем состояние задачи";
         }
@@ -1137,6 +1145,14 @@ const html = `<!doctype html>
 
         if (phase === "posting_message") {
           return 80;
+        }
+
+        if (phase === "validating_result") {
+          return 86;
+        }
+
+        if (phase === "posting_validation") {
+          return 90;
         }
 
         if (phase === "updating_task") {
@@ -1257,6 +1273,7 @@ const html = `<!doctype html>
         return {
           projectBrief: profile.projectBrief || profile.summary || profile.projectSummary || "",
           promptNotes: profile.promptNotes || profile.contextNotes || "",
+          invariants: profile.invariants || profile.hardInvariants || "",
           workingRules: preferences.workingRules || preferences.rules || "",
           responseStyle: preferences.responseStyle || preferences.outputStyle || "",
           decisionsText: arrayToLineText(memory.projectDecisionsJson || []),
@@ -1307,6 +1324,10 @@ const html = `<!doctype html>
               <div class="form-grid">
                 <div class="section-title">Prompt Notes</div>
                 <textarea id="memory-prompt-notes" class="textarea" placeholder="Что агент должен помнить постоянно: ограничения, архитектура, важные вводные">\${escapeHtml(memoryForm.promptNotes)}</textarea>
+              </div>
+              <div class="form-grid">
+                <div class="section-title">Invariants</div>
+                <textarea id="memory-invariants" class="textarea" placeholder="Ненарушаемые правила. Одна строка = один инвариант, который ассистент не имеет права нарушать">\${escapeHtml(memoryForm.invariants)}</textarea>
               </div>
               <div class="form-grid">
                 <div class="section-title">Working Rules</div>
@@ -2529,6 +2550,7 @@ const html = `<!doctype html>
               ...currentProfile,
               projectBrief: readText("memory-project-brief"),
               promptNotes: readText("memory-prompt-notes"),
+              invariants: readText("memory-invariants"),
             },
             preferencesJson: {
               ...currentPreferences,

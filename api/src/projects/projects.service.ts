@@ -427,6 +427,7 @@ export class ProjectsService {
         {
           projectBrief: `${projectSlug} memory profile`,
           promptNotes: 'Project-level context, current architecture and constraints.',
+          invariants: 'Never violate explicitly defined project invariants.',
         },
         null,
         2,

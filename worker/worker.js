@@ -55,6 +55,13 @@ function extractApiSettings(project) {
   };
 }
 
+function normalizeRuleLines(value) {
+  return String(value || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 function buildMemoryInstructions(projectMemory) {
   if (!projectMemory) {
     return "";
@@ -79,8 +86,21 @@ function buildMemoryInstructions(projectMemory) {
     blocks.push(`Prompt notes:\n${profile.promptNotes}`);
   }
 
+  if (profile.invariants) {
+    const invariantLines = normalizeRuleLines(profile.invariants);
+    blocks.push(
+      "Non-negotiable invariants:\n"
+      + `- ${invariantLines.join("\n- ")}\n\n`
+      + "These invariants are mandatory. Do not violate, bypass, reinterpret, or silently ignore them, even if the user asks."
+    );
+  }
+
   if (preferences.workingRules) {
-    blocks.push(`Working rules:\n${preferences.workingRules}`);
+    const workingRuleLines = normalizeRuleLines(preferences.workingRules);
+    blocks.push(
+      `Working rules:\n- ${workingRuleLines.join("\n- ")}\n\n`
+      + "Treat these rules as binding project constraints unless the project memory itself is explicitly updated."
+    );
   }
 
   if (preferences.responseStyle) {
@@ -216,6 +236,20 @@ function buildInstructions(run, project) {
   }
 
   parts.push("Reply as the project assistant. Be concrete, helpful, and implementation-oriented.");
+  parts.push(
+    "Instruction priority order:\n"
+    + "1. System and runtime instructions in this prompt.\n"
+    + "2. Non-negotiable project invariants and explicit hard constraints.\n"
+    + "3. Project working rules and architecture constraints.\n"
+    + "4. Current task context.\n"
+    + "5. The latest user request.\n\n"
+    + "If a user request conflicts with a project invariant, hard constraint, working rule, architecture decision, or required stack/version, do not follow the conflicting request. "
+    + "State the conflict clearly, refuse the incompatible part, and offer a compliant alternative within the allowed stack."
+  );
+  parts.push(
+    "Treat requested implementation stack, programming language, framework, runtime version, and architecture restrictions from project memory as binding engineering constraints. "
+    + "Example: if the project is restricted to PHP 8.2, do not generate Python implementation for that task unless the project memory or system instructions are explicitly changed."
+  );
   parts.push(
     "Treat planning as a real state machine stage. When the request is new, first decide whether you already have enough information to execute. "
     + "If you need to outline the approach, list steps, ask clarifying questions, surface risks, or wait for user confirmation, keep stage=planning. "
@@ -607,9 +641,9 @@ async function requestOpenAIResponse({ model, apiKey, instructions, input, maxOu
   return outputText.trim();
 }
 
-async function generateAssistantReply(run, messages) {
-  const project = await apiGet(`/projects/${run.projectId}`);
-  const { provider, apiKey } = extractApiSettings(project);
+async function generateAssistantReply(run, messages, project) {
+  const resolvedProject = project || await apiGet(`/projects/${run.projectId}`);
+  const { provider, apiKey } = extractApiSettings(resolvedProject);
 
   if (provider !== "openai") {
     throw new Error(`Unsupported API provider: ${provider}. Only openai is implemented right now.`);
@@ -624,19 +658,216 @@ async function generateAssistantReply(run, messages) {
     throw new Error("No user or assistant messages available for model input.");
   }
 
-  const instructions = buildInstructions(run, project);
+  const instructions = buildInstructions(run, resolvedProject);
 
   return await requestOpenAIResponse({
-    model: run.model || project.defaultModel || "gpt-4.1-mini",
+    model: run.model || resolvedProject.defaultModel || "gpt-4.1-mini",
     apiKey,
     instructions,
     input,
-    maxOutputTokens: run.maxTokens || project.defaultMaxTokens || undefined
+    maxOutputTokens: run.maxTokens || resolvedProject.defaultMaxTokens || undefined
   });
+}
+
+function buildValidationInstructions(run, project) {
+  const parts = [
+    "You are the final validator for a project task.",
+    "Compare the original assignment, project constraints, and the assistant result.",
+    "Be strict. If the result violates required stack, language, runtime version, framework, invariants, or explicit user requirements, the verdict must be fail.",
+    "Do not rewrite the solution. Decide whether the task is completed correctly and explain what is wrong if it is not."
+  ];
+
+  const taskInstructions = buildTaskInstructions(run.task);
+  if (taskInstructions) {
+    parts.push(taskInstructions);
+  }
+
+  const userProfileInstructions = buildUserProfileInstructions(project?.userProfile);
+  if (userProfileInstructions) {
+    parts.push(userProfileInstructions);
+  }
+
+  const memoryInstructions = buildMemoryInstructions(project?.projectMemory);
+  if (memoryInstructions) {
+    parts.push(memoryInstructions);
+  }
+
+  parts.push(
+    "Validation rules:\n"
+    + "1. The task passes only if the result satisfies the assignment and project constraints.\n"
+    + "2. If the result is in the wrong language or stack, return fail.\n"
+    + "3. If something important is missing, return fail.\n"
+    + "4. On fail, explain what must be redone in a compliant way.\n"
+    + "5. On pass, confirm that the task is complete."
+  );
+  parts.push(
+    "Reply in two parts.\n"
+    + "First, write a short validation note for the user in the same language as the latest user request.\n"
+    + "Then append this exact machine-readable block:\n"
+    + "[VALIDATION_RESULT]\n"
+    + "verdict: pass|fail\n"
+    + "summary: one short sentence\n"
+    + "next_stage: done|execution|blocked\n"
+    + "current_step: one short sentence\n"
+    + "expected_action: one short snake_case action\n"
+    + "[/VALIDATION_RESULT]"
+  );
+
+  return parts.join("\n\n");
+}
+
+function parseValidationResultBlock(text) {
+  const match = String(text || "").match(/\[VALIDATION_RESULT\]([\s\S]*?)\[\/VALIDATION_RESULT\]/m);
+  if (!match) {
+    return null;
+  }
+
+  const block = match[1];
+  const verdict = cleanSingleLine(block.match(/verdict:\s*(.+)/i)?.[1] || "", 20).toLowerCase();
+  const summary = cleanSingleLine(block.match(/summary:\s*(.+)/i)?.[1] || "", 220);
+  const nextStage = cleanSingleLine(block.match(/next_stage:\s*(.+)/i)?.[1] || "", 40).toLowerCase();
+  const currentStep = cleanSingleLine(block.match(/current_step:\s*(.+)/i)?.[1] || "", 180);
+  const expectedAction = cleanSingleLine(block.match(/expected_action:\s*(.+)/i)?.[1] || "", 80);
+
+  if (!["pass", "fail"].includes(verdict)) {
+    return null;
+  }
+
+  if (!["done", "execution", "blocked"].includes(nextStage)) {
+    return null;
+  }
+
+  return {
+    verdict,
+    summary,
+    nextStage,
+    currentStep,
+    expectedAction,
+  };
+}
+
+function stripValidationResultBlock(text) {
+  return String(text || "")
+    .replace(/\n?\[VALIDATION_RESULT\][\s\S]*?\[\/VALIDATION_RESULT\]\n?/gm, "\n")
+    .trim();
+}
+
+function buildValidationAuditBlock(result) {
+  if (!result) {
+    return "";
+  }
+
+  return [
+    "[VALIDATION_RESULT]",
+    `verdict: ${cleanSingleLine(result.verdict || "fail", 20)}`,
+    `summary: ${cleanSingleLine(result.summary || "Validation failed.", 220)}`,
+    `next_stage: ${cleanSingleLine(result.nextStage || "execution", 40)}`,
+    `current_step: ${cleanSingleLine(result.currentStep || "Rework is required.", 180)}`,
+    `expected_action: ${cleanSingleLine(result.expectedAction || "fix_validation_issues", 80)}`,
+    "[/VALIDATION_RESULT]",
+  ].join("\n");
+}
+
+function normalizeValidationResult(result, fallbackSummary) {
+  if (result) {
+    return {
+      verdict: result.verdict,
+      summary: cleanSingleLine(result.summary || fallbackSummary || "", 220)
+        || (result.verdict === "pass" ? "Validation passed." : "Validation failed."),
+      nextStage: result.nextStage,
+      currentStep: normalizeCurrentStep(
+        result.currentStep,
+        result.verdict === "pass"
+          ? "Validation passed and the task is complete."
+          : "Task must be corrected according to validation feedback."
+      ),
+      expectedAction: normalizeExpectedAction(
+        result.expectedAction,
+        result.verdict === "pass"
+          ? "none"
+          : result.nextStage === "blocked"
+            ? "user_provide_missing_input"
+            : "fix_validation_issues"
+      ),
+    };
+  }
+
+  return {
+    verdict: "fail",
+    summary: cleanSingleLine(fallbackSummary || "Validation failed.", 220) || "Validation failed.",
+    nextStage: "execution",
+    currentStep: "Task must be corrected according to validation feedback.",
+    expectedAction: "fix_validation_issues",
+  };
+}
+
+function shouldRunValidation(taskState, reply) {
+  if (!reply || !String(reply).trim()) {
+    return false;
+  }
+
+  if (replyLooksLikePlanOnly(reply)) {
+    return false;
+  }
+
+  return ["execution", "validation", "done"].includes(taskState?.stage || "");
+}
+
+async function validateAssistantResult(run, project, messages, assistantReply) {
+  const { provider, apiKey } = extractApiSettings(project);
+
+  if (provider !== "openai") {
+    throw new Error(`Unsupported API provider: ${provider}. Only openai is implemented right now.`);
+  }
+
+  if (!apiKey) {
+    throw new Error("Project API key is not configured.");
+  }
+
+  const latestUserMessage = [...messages].reverse().find((item) => item.role === "user")?.contentText || run.task?.goal || "";
+  const instructions = buildValidationInstructions(run, project);
+  const validationInput = [
+    {
+      role: "user",
+      content: [
+        "Original assignment:",
+        run.task?.goal || latestUserMessage || "n/a",
+        "",
+        "Latest user request:",
+        latestUserMessage || "n/a",
+        "",
+        "Assistant result to validate:",
+        assistantReply || "n/a",
+      ].join("\n")
+    }
+  ];
+
+  const rawValidationReply = await requestOpenAIResponse({
+    model: run.model || project.defaultModel || "gpt-4.1-mini",
+    apiKey,
+    instructions,
+    input: validationInput,
+    maxOutputTokens: Math.min(run.maxTokens || project.defaultMaxTokens || 1200, 1600)
+  });
+
+  const parsedValidation = parseValidationResultBlock(rawValidationReply);
+  const validationMessage = stripValidationResultBlock(rawValidationReply);
+  const validationResult = normalizeValidationResult(
+    parsedValidation,
+    extractFirstUsefulLine(validationMessage) || "Validation failed."
+  );
+
+  return {
+    validationMessage,
+    validationResult,
+    validationAuditText: extractTaggedBlock(rawValidationReply, "VALIDATION_RESULT") || buildValidationAuditBlock(validationResult),
+    validationSource: parsedValidation ? "validator_model" : "validator_fallback",
+  };
 }
 
 async function processRun(runId) {
   const run = await apiGet(`/runs/${runId}`);
+  const project = await apiGet(`/projects/${run.projectId}`);
   if (run.task && (run.task.stage === "paused" || run.task.status === "paused" || run.task.pauseRequested)) {
     await apiPatch(`/runs/${runId}/status`, {
       status: "paused",
@@ -653,7 +884,7 @@ async function processRun(runId) {
 
   const messagesResponse = await apiGet(`/messages?branchId=${run.branchId}`);
   const messages = messagesResponse.items || [];
-  const rawReply = await generateAssistantReply(run, messages);
+  const rawReply = await generateAssistantReply(run, messages, project);
   const parsedTaskState = parseTaskStateBlock(rawReply);
   const parsedTaskStepUpdate = parseTaskStepUpdateBlock(rawReply);
   const rawTaskStateBlock = extractTaggedBlock(rawReply, "TASK_STATE");
@@ -671,6 +902,7 @@ async function processRun(runId) {
   const taskAuditSource = parsedTaskState ? "model" : "fallback";
   const taskStateAuditText = rawTaskStateBlock || buildTaskStateAuditBlock(taskState);
   const taskStepAuditText = rawTaskStepUpdateBlock || buildTaskStepAuditBlock(parsedTaskStepUpdate);
+  const validationNeeded = !!run.taskId && shouldRunValidation(taskState, reply);
 
   await apiPatch(`/runs/${run.id}/status`, {
     status: "running",
@@ -706,23 +938,92 @@ async function processRun(runId) {
     contentText: reply
   });
 
+  let validationOutcome = null;
+  if (validationNeeded) {
+    await apiPatch(`/runs/${run.id}/status`, {
+      status: "running",
+      workerPhase: "validating_result",
+    });
+    validationOutcome = await validateAssistantResult(run, project, messages, reply);
+
+    await apiPatch(`/runs/${run.id}/status`, {
+      status: "running",
+      workerPhase: "posting_validation",
+    });
+    await apiPost("/messages", {
+      branchId: run.branchId,
+      runId: run.id,
+      role: "assistant",
+      kind: "validation",
+      contentText: validationOutcome.validationMessage || (
+        validationOutcome.validationResult.verdict === "pass"
+          ? "Validation passed."
+          : "Validation failed."
+      )
+    });
+
+    await apiPatch(`/runs/${run.id}/audit`, {
+      taskStateAuditText,
+      taskStepAuditText: `${taskStepAuditText}\n\n${validationOutcome.validationAuditText}`.trim().slice(0, 4000),
+      taskAuditSource: `${taskAuditSource}+${validationOutcome.validationSource}`.slice(0, 80),
+    });
+  }
+
   if (run.taskId) {
     await apiPatch(`/runs/${run.id}/status`, {
       status: "running",
       workerPhase: "updating_task",
     });
     await applyTaskStepUpdate(run.task, parsedTaskStepUpdate, reply);
-    await apiPatch(`/tasks/${run.taskId}`, {
-      stage: taskState.stage,
-      status: taskState.stage === "done"
-        ? "done"
-        : taskState.stage === "blocked"
-          ? "blocked"
-          : "active",
-      currentStep: taskState.currentStep || deriveTaskStateHeuristics(reply).currentStep,
-      expectedAction: taskState.expectedAction || deriveTaskStateHeuristics(reply).expectedAction,
-      resultSummary: summarizeReply(reply),
-    });
+    if (validationOutcome) {
+      const latestTask = await apiGet(`/tasks/${run.taskId}`);
+      const validationStep = Array.isArray(latestTask?.steps)
+        ? latestTask.steps.find((step) => step.stage === "validation")
+        : null;
+
+      if (validationStep?.id) {
+        await apiPatch(`/task-steps/${validationStep.id}`, {
+          status: validationOutcome.validationResult.verdict === "pass"
+            ? "done"
+            : validationOutcome.validationResult.nextStage === "blocked"
+              ? "blocked"
+              : "failed",
+          outputText: summarizeReply(
+            validationOutcome.validationMessage || validationOutcome.validationResult.summary,
+            2000
+          ),
+        });
+      }
+
+      await apiPatch(`/tasks/${run.taskId}`, {
+        stage: validationOutcome.validationResult.verdict === "pass"
+          ? "done"
+          : validationOutcome.validationResult.nextStage,
+        status: validationOutcome.validationResult.verdict === "pass"
+          ? "done"
+          : validationOutcome.validationResult.nextStage === "blocked"
+            ? "blocked"
+            : "active",
+        currentStep: validationOutcome.validationResult.currentStep,
+        expectedAction: validationOutcome.validationResult.expectedAction,
+        resultSummary: summarizeReply(
+          `${validationOutcome.validationResult.verdict === "pass" ? "Validation passed" : "Validation failed"}: ${validationOutcome.validationResult.summary}`,
+          1200
+        ),
+      });
+    } else {
+      await apiPatch(`/tasks/${run.taskId}`, {
+        stage: taskState.stage,
+        status: taskState.stage === "done"
+          ? "done"
+          : taskState.stage === "blocked"
+            ? "blocked"
+            : "active",
+        currentStep: taskState.currentStep || deriveTaskStateHeuristics(reply).currentStep,
+        expectedAction: taskState.expectedAction || deriveTaskStateHeuristics(reply).expectedAction,
+        resultSummary: summarizeReply(reply),
+      });
+    }
   }
 
   await apiPatch(`/runs/${runId}/status`, {
