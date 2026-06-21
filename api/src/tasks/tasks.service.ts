@@ -10,8 +10,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
 
 const ALLOWED_STAGE_TRANSITIONS: Record<string, string[]> = {
-  planning: ['execution', 'validation', 'done', 'blocked', 'failed', 'paused'],
-  execution: ['validation', 'done', 'blocked', 'failed', 'paused'],
+  planning: ['execution', 'blocked', 'failed', 'paused'],
+  execution: ['validation', 'blocked', 'failed', 'paused'],
   validation: ['execution', 'done', 'blocked', 'failed', 'paused'],
   done: [],
   blocked: ['planning', 'execution', 'validation', 'failed', 'paused'],
@@ -90,20 +90,23 @@ export class TasksService {
 
   async update(id: string, input: UpdateTaskDto) {
     const task = await this.getOrThrow(id);
+    const nextStage = input.stage ?? task.stage;
 
-    if (input.stage && input.stage !== task.stage) {
-      this.assertStageTransition(task.stage, input.stage);
+    if (nextStage !== task.stage) {
+      this.assertStageTransition(task.stage, nextStage);
     }
 
     const nextStatus =
       input.status
-      ?? (input.stage === 'done'
+      ?? (nextStage === 'done'
         ? 'done'
-        : input.stage === 'blocked'
+        : nextStage === 'blocked'
           ? 'blocked'
-          : input.stage === 'failed'
+          : nextStage === 'failed'
             ? 'failed'
             : undefined);
+
+    this.assertWorkflowRules(task, nextStage, nextStatus, input.expectedAction);
 
     await this.prisma.task.update({
       where: { id },
@@ -330,7 +333,65 @@ export class TasksService {
   private assertStageTransition(currentStage: string, nextStage: string) {
     const allowed = ALLOWED_STAGE_TRANSITIONS[currentStage] || [];
     if (!allowed.includes(nextStage)) {
-      throw new NotFoundException(`Task stage transition ${currentStage} -> ${nextStage} is not allowed`);
+      throw new BadRequestException(`Task stage transition ${currentStage} -> ${nextStage} is not allowed`);
+    }
+  }
+
+  private assertWorkflowRules(
+    task: any,
+    nextStage: string,
+    nextStatus?: string,
+    nextExpectedAction?: string,
+  ) {
+    const planningStep = task.steps.find((step: any) => step.stage === 'planning');
+    const executionStep = task.steps.find((step: any) => step.stage === 'execution');
+    const validationStep = task.steps.find((step: any) => step.stage === 'validation');
+
+    if (nextStage === 'execution' && task.stage === 'planning') {
+      const waitingForApproval = task.expectedAction === 'user_confirm_plan'
+        || nextExpectedAction === 'agent_execute';
+
+      if (!waitingForApproval) {
+        throw new BadRequestException('Execution cannot start before the plan is explicitly approved.');
+      }
+    }
+
+    if (nextStage === 'validation') {
+      if (!['execution', 'blocked', 'paused'].includes(task.stage)) {
+        throw new BadRequestException('Validation can start only after execution.');
+      }
+
+      if (planningStep && planningStep.status !== 'done') {
+        throw new BadRequestException('Validation cannot start before planning is completed.');
+      }
+    }
+
+    if (nextStage === 'done') {
+      if (task.stage !== 'validation') {
+        throw new BadRequestException('Task cannot be completed before validation.');
+      }
+
+      if (!validationStep || validationStep.status !== 'done') {
+        throw new BadRequestException('Task cannot be completed until the validation step is done.');
+      }
+    }
+
+    if (nextStage === 'execution' && ['validation', 'blocked', 'paused'].includes(task.stage)) {
+      if (planningStep && planningStep.status !== 'done') {
+        throw new BadRequestException('Execution cannot continue until planning is completed.');
+      }
+    }
+
+    if (nextStatus === 'done' && nextStage !== 'done') {
+      throw new BadRequestException('Only tasks in done stage can have done status.');
+    }
+
+    if (nextStatus === 'blocked' && nextStage !== 'blocked') {
+      throw new BadRequestException('Only tasks in blocked stage can have blocked status.');
+    }
+
+    if (executionStep && nextStage === 'validation' && executionStep.status === 'pending') {
+      throw new BadRequestException('Validation cannot start before execution has started.');
     }
   }
 }

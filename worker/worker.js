@@ -940,6 +940,26 @@ async function processRun(runId) {
 
   let validationOutcome = null;
   if (validationNeeded) {
+    const latestTaskBeforeValidation = await apiGet(`/tasks/${run.taskId}`);
+    const executionStepBeforeValidation = Array.isArray(latestTaskBeforeValidation?.steps)
+      ? latestTaskBeforeValidation.steps.find((step) => step.stage === "execution")
+      : null;
+
+    if (executionStepBeforeValidation?.id && executionStepBeforeValidation.status !== "done") {
+      await apiPatch(`/task-steps/${executionStepBeforeValidation.id}`, {
+        status: "done",
+        outputText: summarizeReply(reply, 2000) || "Execution result produced and sent for validation.",
+      });
+    }
+
+    await apiPatch(`/tasks/${run.taskId}`, {
+      stage: "validation",
+      status: "active",
+      currentStep: "Validate the produced result against the task requirements and project constraints.",
+      expectedAction: "agent_validate",
+      resultSummary: summarizeReply(reply),
+    });
+
     await apiPatch(`/runs/${run.id}/status`, {
       status: "running",
       workerPhase: "validating_result",

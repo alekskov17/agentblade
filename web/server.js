@@ -931,6 +931,26 @@ const html = `<!doctype html>
         return state.tasks[0] || null;
       }
 
+      function canSendTaskBackToExecution(task) {
+        return !!task && ["validation", "blocked", "paused", "failed"].includes(task.stage);
+      }
+
+      function canMarkTaskDone(task) {
+        if (!task || task.stage !== "validation") {
+          return false;
+        }
+
+        const validationStep = Array.isArray(task.steps)
+          ? task.steps.find((step) => step.stage === "validation")
+          : null;
+
+        return validationStep?.status === "done";
+      }
+
+      function canMarkTaskBlocked(task) {
+        return !!task && !["done", "failed"].includes(task.stage);
+      }
+
       function taskStageProgress(stage) {
         if (stage === "planning") {
           return 20;
@@ -1618,16 +1638,28 @@ const html = `<!doctype html>
             + '<div style="margin-top: 8px;">' + renderTaskStepsMarkup(task) + '</div>'
             + '</div>';
           foot.innerHTML = '<div class="hint">Manage the task state machine directly from this panel.</div>'
-            + '<div class="row"><button id="task-state-close" class="btn secondary">Close</button>' + (taskNeedsPlanConfirmation(task) ? '<button id="task-state-confirm" class="btn">Confirm Plan</button>' : '') + '<button id="task-state-execution" class="btn secondary">Back To Execution</button><button id="task-state-blocked" class="btn secondary">Blocked</button><button id="task-state-pause" class="btn secondary">' + (task.status === "paused" ? 'Pause Requested' : 'Pause') + '</button><button id="task-state-resume" class="btn secondary">Resume</button><button id="task-state-done" class="btn">Done</button></div>';
+            + '<div class="row"><button id="task-state-close" class="btn secondary">Close</button>'
+            + (taskNeedsPlanConfirmation(task) ? '<button id="task-state-confirm" class="btn">Confirm Plan</button>' : '')
+            + (canSendTaskBackToExecution(task) ? '<button id="task-state-execution" class="btn secondary">Back To Execution</button>' : '')
+            + (canMarkTaskBlocked(task) ? '<button id="task-state-blocked" class="btn secondary">Blocked</button>' : '')
+            + '<button id="task-state-pause" class="btn secondary">' + (task.status === "paused" ? 'Pause Requested' : 'Pause') + '</button><button id="task-state-resume" class="btn secondary">Resume</button>'
+            + (canMarkTaskDone(task) ? '<button id="task-state-done" class="btn">Done</button>' : '')
+            + '</div>';
           el("task-state-close").addEventListener("click", closeSlidePanel);
           if (taskNeedsPlanConfirmation(task)) {
             el("task-state-confirm").addEventListener("click", () => withUiError(() => confirmTaskPlan(task.id)));
           }
-          el("task-state-execution").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "execution")));
-          el("task-state-blocked").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "blocked")));
+          if (canSendTaskBackToExecution(task)) {
+            el("task-state-execution").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "execution")));
+          }
+          if (canMarkTaskBlocked(task)) {
+            el("task-state-blocked").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "blocked")));
+          }
           el("task-state-pause").addEventListener("click", () => withUiError(() => pauseTask(task.id)));
           el("task-state-resume").addEventListener("click", () => withUiError(() => resumeTask(task.id)));
-          el("task-state-done").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "done")));
+          if (canMarkTaskDone(task)) {
+            el("task-state-done").addEventListener("click", () => withUiError(() => updateTaskStage(task.id, "done")));
+          }
         }
 
         if (state.slidePanel.kind === "file-preview") {
@@ -1802,6 +1834,23 @@ const html = `<!doctype html>
       }
 
       async function updateTaskStage(taskId, stage) {
+        const task = state.tasks.find((item) => item.id === taskId) || currentBranchTask();
+        if (!task) {
+          throw new Error("Task not found.");
+        }
+
+        if (stage === "done" && !canMarkTaskDone(task)) {
+          throw new Error("Task cannot be completed before validation is finished.");
+        }
+
+        if (stage === "execution" && !canSendTaskBackToExecution(task)) {
+          throw new Error("Task cannot move to execution from the current stage.");
+        }
+
+        if (stage === "blocked" && !canMarkTaskBlocked(task)) {
+          throw new Error("Task cannot be blocked from the current stage.");
+        }
+
         const stagePayload = stage === "done"
           ? {
               stage: "done",
@@ -2410,9 +2459,9 @@ const html = `<!doctype html>
               \${taskNeedsPlanConfirmation(task) ? '<button class="btn" data-task-confirm="' + task.id + '">Confirm Plan</button>' : ''}
               <button class="btn secondary" data-task-pause="\${task.id}">Pause</button>
               <button class="btn secondary" data-task-resume="\${task.id}">Resume</button>
-              <button class="btn secondary" data-task-status="done">Done</button>
-              <button class="btn secondary" data-task-status="blocked">Blocked</button>
-              <button class="btn secondary" data-task-status="execution">Back To Execution</button>
+              \${canMarkTaskDone(task) ? '<button class="btn secondary" data-task-status="done">Done</button>' : ''}
+              \${canMarkTaskBlocked(task) ? '<button class="btn secondary" data-task-status="blocked">Blocked</button>' : ''}
+              \${canSendTaskBackToExecution(task) ? '<button class="btn secondary" data-task-status="execution">Back To Execution</button>' : ''}
             </div>
           </div>
           \${renderTaskStepsMarkup(task)}
