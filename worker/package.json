@@ -1,0 +1,11 @@
+{
+  "name": "agent-worker",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "node worker.js"
+  },
+  "dependencies": {
+    "ioredis": "^5.4.1"
+  }
+}

@@ -1,0 +1,159 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id                         String         @id @default(uuid())
+  name                       String
+  slug                       String         @unique
+  description                String         @default("")
+  defaultModel               String
+  defaultTemperature         Decimal        @db.Decimal(4, 2)
+  defaultMaxTokens           Int
+  defaultSystemPrompt        String         @default("")
+  defaultContextStrategy     String
+  defaultRecentMessagesLimit Int            @default(12)
+  enableContextCompression   Boolean        @default(false)
+  uncompressedMessagesCount  Int            @default(4)
+  policyMode                 String
+  status                     String         @default("active")
+  createdAt                  DateTime       @default(now())
+  updatedAt                  DateTime       @updatedAt
+  workspace                  Workspace?
+  projectMemory              ProjectMemory?
+  chats                      Chat[]
+
+  @@map("projects")
+}
+
+model Workspace {
+  id               String   @id @default(uuid())
+  projectId        String   @unique
+  storageDriver    String
+  rootPath         String?
+  dockerVolumeName String?
+  runtimeProfile   String
+  status           String   @default("ready")
+  lastUsedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("workspaces")
+}
+
+model ProjectMemory {
+  id                   String   @id @default(uuid())
+  projectId            String   @unique
+  profileJson          Json
+  preferencesJson      Json
+  projectDecisionsJson Json
+  knowledgeJson        Json
+  version              Int      @default(1)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  project              Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_memories")
+}
+
+model Chat {
+  id        String   @id @default(uuid())
+  projectId String
+  title     String
+  status    String   @default("active")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  branches  Branch[]
+  runs      Run[]
+
+  @@index([projectId, updatedAt])
+  @@map("chats")
+}
+
+model Branch {
+  id                           String    @id @default(uuid())
+  chatId                       String
+  title                        String
+  parentBranchId               String?
+  forkCheckpointId             String?
+  forkMessageId                String?
+  workingMemoryGoal            String    @default("")
+  workingMemoryCurrentTask     String    @default("")
+  workingMemoryConstraintsJson Json
+  workingMemoryDecisionsJson   Json
+  workingMemoryFactsJson       Json
+  workingMemoryNotesJson       Json
+  shortTermSummary             String    @default("")
+  messageCount                 Int       @default(0)
+  lastMessageAt                DateTime?
+  status                       String    @default("active")
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
+  chat                         Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  parentBranch                 Branch?   @relation("BranchTree", fields: [parentBranchId], references: [id], onDelete: SetNull)
+  childBranches                Branch[]  @relation("BranchTree")
+  messages                     Message[]
+  runs                         Run[]
+
+  @@index([chatId, updatedAt])
+  @@index([parentBranchId])
+  @@map("branches")
+}
+
+model Message {
+  id                 String   @id @default(uuid())
+  branchId           String
+  runId              String?
+  role               String
+  kind               String   @default("message")
+  contentText        String
+  seqNo              Int
+  tokenCountEstimate Int?
+  metadataJson       Json
+  createdAt          DateTime @default(now())
+  branch             Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  run                Run?     @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, seqNo])
+  @@index([branchId, createdAt])
+  @@index([runId])
+  @@map("messages")
+}
+
+model Run {
+  id                    String    @id @default(uuid())
+  projectId             String
+  chatId                String
+  branchId              String
+  status                String
+  runMode               String
+  model                 String
+  temperature           Decimal?  @db.Decimal(4, 2)
+  maxTokens             Int?
+  systemPromptSnapshot  String    @default("")
+  contextStrategySnapshot String
+  policyModeSnapshot    String
+  summaryUsed           String    @default("")
+  workingMemoryBlockUsed String   @default("")
+  projectMemoryBlockUsed String   @default("")
+  startedAt             DateTime?
+  completedAt           DateTime?
+  errorText             String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  chat                  Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  branch                Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  messages              Message[]
+
+  @@index([branchId, createdAt])
+  @@index([projectId, createdAt])
+  @@index([status])
+  @@map("runs")
+}
