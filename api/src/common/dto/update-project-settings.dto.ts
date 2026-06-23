@@ -20,4 +20,9 @@ export class UpdateProjectSettingsDto {
   @IsString()
   @Length(0, 120)
   userProfileId?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 20000)
+  mcpServersJsonText?: string;
 }

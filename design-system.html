@@ -1,0 +1,1134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AgentBlade — дизайн-система интерфейса</title>
+  <style>
+    :root {
+      --bg: oklch(9% 0.026 265);
+      --surface: oklch(14% 0.034 260);
+      --surface-2: oklch(18% 0.046 260);
+      --surface-3: oklch(22% 0.052 260);
+      --fg: oklch(95% 0.012 230);
+      --muted: oklch(70% 0.032 240);
+      --soft: oklch(58% 0.04 245);
+      --border: rgba(170, 235, 255, 0.16);
+      --border-strong: rgba(180, 128, 255, 0.42);
+      --accent: oklch(70% 0.23 310);
+      --accent-cyan: oklch(78% 0.16 205);
+      --success: oklch(73% 0.18 155);
+      --warn: oklch(78% 0.16 92);
+      --danger: oklch(66% 0.22 25);
+      --shadow: 0 26px 80px rgba(0, 0, 0, 0.36);
+      --radius: 8px;
+      --font-display: "Space Grotesk", "Söhne", "Avenir Next", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      min-height: 100%;
+      color: var(--fg);
+      background:
+        radial-gradient(circle at 14% 0%, rgba(169, 74, 255, 0.19), transparent 26%),
+        radial-gradient(circle at 90% 8%, rgba(0, 225, 255, 0.14), transparent 24%),
+        linear-gradient(135deg, #05070d 0%, #0d101c 52%, #070811 100%);
+      font-family: var(--font-body);
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(141, 232, 255, 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(141, 232, 255, 0.04) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: linear-gradient(to bottom, rgba(0,0,0,.82), transparent 78%);
+    }
+
+    a { color: inherit; }
+
+    button, input, select, textarea {
+      font: inherit;
+    }
+
+    .shell {
+      width: min(1440px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 28px 0 56px;
+      position: relative;
+    }
+
+    .topbar {
+      min-height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: color-mix(in oklch, var(--surface) 88%, transparent);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(18px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 220px;
+    }
+
+    .brand-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--fg);
+      background: linear-gradient(145deg, rgba(19, 23, 38, .96), rgba(10, 12, 22, .96));
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 0 28px rgba(145, 74, 255, .24), inset 0 0 18px rgba(0, 225, 255, .09);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .brand-mark::before {
+      content: "A";
+      font: 800 28px/1 var(--font-display);
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #f7fbff 10%, #7b8798 48%, #f4f7ff 100%);
+      -webkit-background-clip: text;
+      color: transparent;
+      text-shadow: 0 0 18px rgba(149, 72, 255, .55);
+    }
+
+    .brand-mark::after {
+      content: "";
+      position: absolute;
+      width: 56px;
+      height: 5px;
+      transform: rotate(-33deg);
+      background: linear-gradient(90deg, var(--accent-cyan), #f7fbff 52%, var(--accent));
+      box-shadow: 0 0 18px rgba(0, 230, 255, .75);
+    }
+
+    .brand-title {
+      margin: 0;
+      font: 800 18px/1 var(--font-display);
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .brand-subtitle {
+      margin: 5px 0 0;
+      color: var(--muted);
+      font: 700 11px/1 var(--font-mono);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .nav-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: rgba(7, 10, 18, .72);
+    }
+
+    .tab {
+      min-height: 38px;
+      border: 0;
+      border-radius: 5px;
+      padding: 0 13px;
+      color: var(--muted);
+      background: transparent;
+      font: 700 13px/1 var(--font-body);
+      letter-spacing: 0.02em;
+      cursor: pointer;
+    }
+
+    .tab[aria-selected="true"] {
+      color: var(--fg);
+      background: linear-gradient(180deg, rgba(154, 80, 255, .28), rgba(42, 24, 71, .52));
+      box-shadow: inset 0 0 0 1px rgba(193, 143, 255, .28), 0 0 20px rgba(139, 72, 255, .22);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .btn {
+      min-height: 44px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0 15px;
+      color: var(--fg);
+      background: rgba(12, 18, 31, .82);
+      font: 800 13px/1 var(--font-body);
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform .16s ease, border-color .16s ease, background .16s ease;
+    }
+
+    .btn:hover {
+      transform: translateY(-1px);
+      border-color: rgba(126, 234, 255, .36);
+      background: rgba(18, 25, 42, .92);
+    }
+
+    .btn-primary {
+      border-color: rgba(205, 142, 255, .52);
+      background: linear-gradient(135deg, rgba(153, 68, 255, .95), rgba(51, 229, 255, .72));
+      color: #fff;
+      box-shadow: 0 0 24px rgba(148, 76, 255, .26);
+    }
+
+    .btn-danger {
+      border-color: color-mix(in oklch, var(--danger), transparent 50%);
+      color: color-mix(in oklch, var(--danger), white 22%);
+      background: color-mix(in oklch, var(--danger) 12%, var(--surface));
+    }
+
+    .icon-btn {
+      width: 44px;
+      padding: 0;
+      font-family: var(--font-mono);
+      color: var(--accent-cyan);
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 430px);
+      gap: 24px;
+      margin: 26px 0;
+      align-items: stretch;
+    }
+
+    .intro {
+      min-height: 330px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: clamp(24px, 4vw, 42px);
+      background:
+        linear-gradient(110deg, rgba(13, 17, 30, .96), rgba(18, 12, 31, .92)),
+        linear-gradient(90deg, rgba(139, 72, 255, .2), transparent);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .intro::after {
+      content: "";
+      position: absolute;
+      right: -80px;
+      top: 42px;
+      width: 280px;
+      height: 280px;
+      border: 1px solid rgba(148, 226, 255, .16);
+      transform: rotate(45deg);
+      box-shadow: inset 0 0 80px rgba(153, 68, 255, .12);
+    }
+
+    .kicker {
+      margin: 0 0 18px;
+      color: var(--accent-cyan);
+      font: 800 12px/1 var(--font-mono);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      max-width: 720px;
+      font: 800 clamp(42px, 7vw, 78px)/0.98 var(--font-display);
+      letter-spacing: -0.03em;
+    }
+
+    .lead {
+      margin: 20px 0 0;
+      max-width: 66ch;
+      color: var(--muted);
+      font-size: 17px;
+      line-height: 1.58;
+    }
+
+    .status-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      background: color-mix(in oklch, var(--surface) 86%, transparent);
+      box-shadow: var(--shadow);
+    }
+
+    .status-card h2,
+    .section h2,
+    .component h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      letter-spacing: -0.015em;
+    }
+
+    .status-card h2 { font-size: 20px; }
+    .section h2 { font-size: 28px; }
+    .component h3 { font-size: 18px; }
+
+    .agent-state {
+      margin-top: 18px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .state-row {
+      display: grid;
+      grid-template-columns: 92px 1fr auto;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      border: 1px solid rgba(170, 235, 255, .1);
+      border-radius: 6px;
+      background: rgba(7, 10, 18, .56);
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-size: 11px;
+      color: var(--soft);
+    }
+
+    .bar {
+      height: 8px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .07);
+    }
+
+    .bar span {
+      display: block;
+      height: 100%;
+      width: var(--value);
+      background: linear-gradient(90deg, var(--accent), var(--accent-cyan));
+      box-shadow: 0 0 18px rgba(0, 225, 255, .3);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 18px;
+    }
+
+    .section {
+      margin-top: 18px;
+      padding: 22px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: color-mix(in oklch, var(--surface) 82%, transparent);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, .24);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+
+    .section-head p {
+      margin: 6px 0 0;
+      max-width: 58ch;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    .component {
+      border: 1px solid rgba(170, 235, 255, .12);
+      border-radius: var(--radius);
+      padding: 16px;
+      background: rgba(5, 8, 15, .46);
+      min-height: 100%;
+    }
+
+    .span-3 { grid-column: span 3; }
+    .span-4 { grid-column: span 4; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-7 { grid-column: span 7; }
+    .span-8 { grid-column: span 8; }
+    .span-12 { grid-column: span 12; }
+
+    .swatches {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .swatch {
+      min-height: 92px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,.1);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      color: #fff;
+      background: var(--c);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.04);
+    }
+
+    .swatch strong {
+      font: 800 12px/1 var(--font-mono);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .swatch span {
+      margin-top: 6px;
+      color: rgba(255,255,255,.72);
+      font: 11px/1.2 var(--font-mono);
+    }
+
+    .button-row,
+    .field-row,
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(170, 235, 255, .16);
+      color: var(--muted);
+      background: rgba(255,255,255,.04);
+      font: 800 11px/1 var(--font-mono);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .pill::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--dot, var(--accent-cyan));
+      box-shadow: 0 0 12px var(--dot, var(--accent-cyan));
+    }
+
+    .field {
+      display: grid;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    label {
+      color: var(--muted);
+      font: 800 12px/1 var(--font-body);
+      letter-spacing: 0.02em;
+    }
+
+    input,
+    select,
+    textarea {
+      width: 100%;
+      min-height: 44px;
+      border: 1px solid rgba(170, 235, 255, .18);
+      border-radius: 6px;
+      padding: 11px 12px;
+      color: var(--fg);
+      background: rgba(7, 10, 18, .68);
+      outline: none;
+    }
+
+    textarea {
+      min-height: 108px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    input:focus,
+    select:focus,
+    textarea:focus {
+      border-color: rgba(126, 234, 255, .58);
+      box-shadow: 0 0 0 3px rgba(0, 225, 255, .1);
+    }
+
+    .switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      user-select: none;
+    }
+
+    .switch input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .switch-track {
+      width: 48px;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,.08);
+      position: relative;
+      transition: background .16s ease, border-color .16s ease;
+    }
+
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      top: 3px;
+      left: 4px;
+      background: var(--muted);
+      transition: transform .16s ease, background .16s ease;
+    }
+
+    .switch input:checked + .switch-track {
+      border-color: rgba(126, 234, 255, .48);
+      background: rgba(0, 225, 255, .16);
+    }
+
+    .switch input:checked + .switch-track::after {
+      transform: translateX(18px);
+      background: var(--accent-cyan);
+      box-shadow: 0 0 16px rgba(0, 225, 255, .56);
+    }
+
+    .chat {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      min-height: 520px;
+      overflow: hidden;
+      border: 1px solid rgba(170, 235, 255, .14);
+      border-radius: var(--radius);
+      background: rgba(4, 7, 13, .62);
+    }
+
+    .chat-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px;
+      border-bottom: 1px solid rgba(170, 235, 255, .12);
+    }
+
+    .messages {
+      display: grid;
+      align-content: start;
+      gap: 12px;
+      padding: 16px;
+      max-height: 360px;
+      overflow: auto;
+    }
+
+    .message {
+      max-width: 82%;
+      padding: 12px 13px;
+      border-radius: 8px;
+      color: var(--fg);
+      line-height: 1.48;
+      border: 1px solid rgba(170, 235, 255, .11);
+    }
+
+    .message.agent {
+      background: linear-gradient(135deg, rgba(65, 35, 112, .62), rgba(11, 25, 42, .8));
+      box-shadow: inset 0 0 0 1px rgba(197, 143, 255, .12);
+    }
+
+    .message.user {
+      justify-self: end;
+      background: rgba(15, 26, 43, .86);
+    }
+
+    .chat-form {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      padding: 14px;
+      border-top: 1px solid rgba(170, 235, 255, .12);
+    }
+
+    .tasks {
+      display: grid;
+      gap: 10px;
+    }
+
+    .task {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 12px;
+      align-items: center;
+      padding: 12px;
+      border: 1px solid rgba(170, 235, 255, .12);
+      border-radius: 6px;
+      background: rgba(7, 10, 18, .55);
+    }
+
+    .task input {
+      width: 18px;
+      height: 18px;
+      min-height: 0;
+      accent-color: #33e5ff;
+    }
+
+    .task strong {
+      display: block;
+      font-size: 14px;
+    }
+
+    .task small {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .code-panel {
+      margin-top: 14px;
+      border: 1px solid rgba(170, 235, 255, .14);
+      border-radius: 6px;
+      overflow: hidden;
+      background: #05070d;
+    }
+
+    .code-panel header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(170, 235, 255, .11);
+      color: var(--soft);
+      font: 800 11px/1 var(--font-mono);
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px;
+      overflow: auto;
+      color: oklch(88% .06 205);
+      font: 13px/1.55 var(--font-mono);
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: none;
+      place-items: center;
+      padding: 22px;
+      background: rgba(1, 3, 9, .72);
+      backdrop-filter: blur(8px);
+    }
+
+    .modal-backdrop.open { display: grid; }
+
+    .modal {
+      width: min(560px, 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      background: linear-gradient(145deg, rgba(17, 21, 36, .98), rgba(8, 10, 18, .98));
+      box-shadow: 0 36px 100px rgba(0, 0, 0, .55), 0 0 44px rgba(144, 74, 255, .18);
+      padding: 18px;
+    }
+
+    .modal header {
+      display: flex;
+      justify-content: space-between;
+      align-items: start;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    .modal h2 {
+      margin: 0;
+      font: 800 24px/1.1 var(--font-display);
+      letter-spacing: -0.015em;
+    }
+
+    .modal p {
+      margin: 8px 0 0;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    .close {
+      width: 38px;
+      height: 38px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--muted);
+      background: rgba(255,255,255,.04);
+      cursor: pointer;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 40;
+      transform: translateY(18px);
+      opacity: 0;
+      transition: opacity .2s ease, transform .2s ease;
+      border: 1px solid rgba(126, 234, 255, .28);
+      border-radius: 6px;
+      padding: 12px 14px;
+      color: var(--fg);
+      background: rgba(7, 10, 18, .92);
+      box-shadow: var(--shadow);
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 1120px) {
+      .topbar,
+      .hero {
+        grid-template-columns: 1fr;
+      }
+
+      .topbar {
+        display: grid;
+      }
+
+      .nav-tabs,
+      .toolbar {
+        justify-content: flex-start;
+        overflow-x: auto;
+      }
+
+      .span-3,
+      .span-4,
+      .span-5,
+      .span-6,
+      .span-7,
+      .span-8 {
+        grid-column: span 6;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .shell { width: min(100% - 20px, 1440px); padding-top: 10px; }
+      .intro { min-height: auto; }
+      .section { padding: 16px; }
+      .section-head { display: block; }
+      .grid { gap: 12px; }
+      .span-3,
+      .span-4,
+      .span-5,
+      .span-6,
+      .span-7,
+      .span-8,
+      .span-12 {
+        grid-column: span 12;
+      }
+      .swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .chat-form { grid-template-columns: 1fr; }
+      .state-row { grid-template-columns: 1fr; }
+      .task { grid-template-columns: auto 1fr; }
+      .task .pill { grid-column: 2; width: max-content; }
+      h1 { font-size: clamp(38px, 15vw, 62px); }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand" aria-label="AgentBlade">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <p class="brand-title">AgentBlade</p>
+          <p class="brand-subtitle">AI coding agent</p>
+        </div>
+      </div>
+      <nav class="nav-tabs" aria-label="Разделы системы">
+        <button class="tab" type="button" aria-selected="true" data-panel="foundation">Основа</button>
+        <button class="tab" type="button" aria-selected="false" data-panel="components">Компоненты</button>
+        <button class="tab" type="button" aria-selected="false" data-panel="agent">Агент</button>
+        <button class="tab" type="button" aria-selected="false" data-panel="settings">Настройки</button>
+      </nav>
+      <div class="toolbar">
+        <button class="btn icon-btn" type="button" aria-label="Открыть командную строку">⌘K</button>
+        <button class="btn" type="button" data-toast="Токены скопированы">Копировать токены</button>
+        <button class="btn btn-primary" type="button" data-open-modal>Новый проект</button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="intro">
+        <p class="kicker">AB-02 visual system</p>
+        <h1>Интерфейс агента с характером клинка</h1>
+        <p class="lead">Дизайн-система переносит выбранный логотип в рабочую среду: темный терминальный холст, металлическая геометрия, фиолетовый неон для бренда и циан для активных действий агента.</p>
+        <div class="button-row">
+          <button class="btn btn-primary" type="button" data-open-modal>Создать задачу</button>
+          <button class="btn" type="button" data-toast="Команда добавлена в очередь">Запустить агента</button>
+          <button class="btn btn-danger" type="button">Остановить</button>
+        </div>
+      </div>
+
+      <aside class="status-card">
+        <p class="kicker">Live agent status</p>
+        <h2>Состояние рабочей сессии</h2>
+        <div class="agent-state">
+          <div class="state-row">
+            <span class="mono">код</span>
+            <div class="bar"><span style="--value: 72%"></span></div>
+            <span class="mono">72%</span>
+          </div>
+          <div class="state-row">
+            <span class="mono">тесты</span>
+            <div class="bar"><span style="--value: 48%"></span></div>
+            <span class="mono">48%</span>
+          </div>
+          <div class="state-row">
+            <span class="mono">ревью</span>
+            <div class="bar"><span style="--value: 31%"></span></div>
+            <span class="mono">31%</span>
+          </div>
+        </div>
+        <div class="pill-row">
+          <span class="pill" style="--dot: var(--success)">онлайн</span>
+          <span class="pill" style="--dot: var(--accent)">blade mode</span>
+        </div>
+      </aside>
+    </section>
+
+    <main>
+      <section class="section" data-tab-panel="foundation">
+        <div class="section-head">
+          <div>
+            <p class="kicker">01 / Основа</p>
+            <h2>Токены, цвет и типографика</h2>
+            <p>Основа рассчитана на веб-интерфейс разработчика: высокая контрастность, компактные панели, моноширинные статусы и один узнаваемый брендовый акцент.</p>
+          </div>
+          <span class="pill" style="--dot: var(--accent-cyan)">готово к UI</span>
+        </div>
+        <div class="swatches">
+          <div class="swatch" style="--c:#05070d"><strong>--bg</strong><span>терминальный фон</span></div>
+          <div class="swatch" style="--c:#151a2a"><strong>--surface</strong><span>панели</span></div>
+          <div class="swatch" style="--c:#222a3d"><strong>--surface-2</strong><span>вложенные блоки</span></div>
+          <div class="swatch" style="--c:#f1f6ff; color:#10131c"><strong>--fg</strong><span style="color:rgba(0,0,0,.62)">основной текст</span></div>
+          <div class="swatch" style="--c:#9a50ff"><strong>--accent</strong><span>фиолетовый клинок</span></div>
+          <div class="swatch" style="--c:#33e5ff"><strong>--accent-cyan</strong><span>действия агента</span></div>
+        </div>
+      </section>
+
+      <section class="section" data-tab-panel="components">
+        <div class="section-head">
+          <div>
+            <p class="kicker">02 / Компоненты</p>
+            <h2>Табы, кнопки, формы и статусы</h2>
+            <p>Компоненты сохраняют рубленую форму логотипа: радиус 6–8 px, тонкие контуры, плотные состояния и подсветка только там, где пользователь действует.</p>
+          </div>
+        </div>
+        <div class="grid">
+          <article class="component span-4">
+            <h3>Кнопки</h3>
+            <div class="button-row">
+              <button class="btn btn-primary" type="button">Запустить</button>
+              <button class="btn" type="button">Сохранить</button>
+              <button class="btn btn-danger" type="button">Сбросить</button>
+              <button class="btn icon-btn" type="button" aria-label="Открыть">↗</button>
+            </div>
+          </article>
+          <article class="component span-4">
+            <h3>Статусы</h3>
+            <div class="pill-row">
+              <span class="pill" style="--dot: var(--success)">собрано</span>
+              <span class="pill" style="--dot: var(--warn)">ожидает</span>
+              <span class="pill" style="--dot: var(--danger)">ошибка</span>
+              <span class="pill" style="--dot: var(--accent-cyan)">пишет код</span>
+            </div>
+          </article>
+          <article class="component span-4">
+            <h3>Табы</h3>
+            <div class="nav-tabs" style="margin-top:14px">
+              <button class="tab" type="button" aria-selected="true">Чат</button>
+              <button class="tab" type="button" aria-selected="false">Файлы</button>
+              <button class="tab" type="button" aria-selected="false">Логи</button>
+            </div>
+          </article>
+          <article class="component span-6">
+            <h3>Форма задачи</h3>
+            <div class="field">
+              <label for="project-name">Название проекта</label>
+              <input id="project-name" value="AgentBlade web console" />
+            </div>
+            <div class="field">
+              <label for="task-type">Тип работы</label>
+              <select id="task-type">
+                <option>Создать интерфейс</option>
+                <option>Исправить баг</option>
+                <option>Провести ревью</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="prompt">Команда агенту</label>
+              <textarea id="prompt">Собери панель задач, добавь фильтры и подготовь состояние пустого списка.</textarea>
+            </div>
+          </article>
+          <article class="component span-6">
+            <h3>Фрагмент кода</h3>
+            <div class="code-panel">
+              <header><span>agent-task.ts</span><span>готов к запуску</span></header>
+              <pre>const task = {
+  agent: "AgentBlade",
+  mode: "build",
+  target: "web-interface",
+  safety: "review-before-commit"
+};</pre>
+            </div>
+            <div class="button-row">
+              <button class="btn" type="button" data-toast="Код скопирован">Скопировать</button>
+              <button class="btn btn-primary" type="button">Применить</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" data-tab-panel="agent">
+        <div class="section-head">
+          <div>
+            <p class="kicker">03 / Агент</p>
+            <h2>Чат, задачи и ход выполнения</h2>
+            <p>Главный экран агента должен ощущаться как рабочая консоль: чат не декоративный, задачи имеют состояние, а действия можно запускать прямо из панели.</p>
+          </div>
+        </div>
+        <div class="grid">
+          <article class="component span-7">
+            <div class="chat">
+              <div class="chat-head">
+                <div>
+                  <strong>Чат с AgentBlade</strong>
+                  <p class="mono" style="margin-top:6px">context loaded · 18 files</p>
+                </div>
+                <span class="pill" style="--dot: var(--success)">активен</span>
+              </div>
+              <div class="messages" id="messages">
+                <div class="message agent">Я нашел структуру проекта. Предлагаю начать с панели задач и вынести настройки агента в правый drawer.</div>
+                <div class="message user">Сначала сделай дизайн-систему: табы, кнопки, модалки, чат, формы, настройки и задачи.</div>
+                <div class="message agent">Принял. Собираю компоненты на токенах AB-02: фиолетовый клинок для бренда, циан для действий.</div>
+              </div>
+              <form class="chat-form" id="chat-form">
+                <input id="chat-input" placeholder="Напишите команду агенту..." autocomplete="off" />
+                <button class="btn btn-primary" type="submit">Отправить</button>
+              </form>
+            </div>
+          </article>
+          <article class="component span-5">
+            <h3>Задачи агента</h3>
+            <div class="tasks" style="margin-top:14px">
+              <label class="task">
+                <input type="checkbox" checked />
+                <span><strong>Собрать токены</strong><small>цвет, типографика, радиусы, тени</small></span>
+                <span class="pill" style="--dot: var(--success)">готово</span>
+              </label>
+              <label class="task">
+                <input type="checkbox" checked />
+                <span><strong>Нарисовать компоненты</strong><small>кнопки, табы, формы, модалки</small></span>
+                <span class="pill" style="--dot: var(--accent-cyan)">в работе</span>
+              </label>
+              <label class="task">
+                <input type="checkbox" />
+                <span><strong>Подготовить экран проекта</strong><small>чат + дерево файлов + лог агента</small></span>
+                <span class="pill" style="--dot: var(--warn)">далее</span>
+              </label>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" data-tab-panel="settings">
+        <div class="section-head">
+          <div>
+            <p class="kicker">04 / Настройки</p>
+            <h2>Панель управления агентом</h2>
+            <p>Настройки не должны выглядеть как отдельная админка: это компактная боковая панель с режимами, лимитами и безопасными переключателями.</p>
+          </div>
+        </div>
+        <div class="grid">
+          <article class="component span-4">
+            <h3>Режимы</h3>
+            <div class="field">
+              <label for="mode">Поведение агента</label>
+              <select id="mode">
+                <option>Сначала план, потом код</option>
+                <option>Быстрая правка</option>
+                <option>Ревью без изменений</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="switch">
+                <input type="checkbox" checked />
+                <span class="switch-track"></span>
+                Запрашивать подтверждение перед коммитом
+              </label>
+            </div>
+          </article>
+          <article class="component span-4">
+            <h3>Лимиты</h3>
+            <div class="field">
+              <label for="context">Контекст за проход</label>
+              <input id="context" type="range" min="1" max="10" value="6" />
+            </div>
+            <div class="field">
+              <label for="branch">Рабочая ветка</label>
+              <input id="branch" value="feature/agentblade-ui" />
+            </div>
+          </article>
+          <article class="component span-4">
+            <h3>Уведомления</h3>
+            <div class="field">
+              <label class="switch">
+                <input type="checkbox" checked />
+                <span class="switch-track"></span>
+                Сообщать о завершении задач
+              </label>
+            </div>
+            <div class="field">
+              <label class="switch">
+                <input type="checkbox" />
+                <span class="switch-track"></span>
+                Показывать подробные логи
+              </label>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <header>
+        <div>
+          <p class="kicker">Новая задача</p>
+          <h2 id="modal-title">Запустить AgentBlade</h2>
+          <p>Модалка использует тот же язык: темная поверхность, тонкий фиолетовый контур и циан только для основного действия.</p>
+        </div>
+        <button class="close" type="button" data-close-modal aria-label="Закрыть">×</button>
+      </header>
+      <div class="field">
+        <label for="modal-task">Что сделать?</label>
+        <textarea id="modal-task">Создай экран проекта с чатом, деревом файлов и статусом выполнения задач.</textarea>
+      </div>
+      <div class="button-row">
+        <button class="btn btn-primary" type="button" data-close-modal data-toast="Задача поставлена">Поставить задачу</button>
+        <button class="btn" type="button" data-close-modal>Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">Готово</div>
+
+  <script>
+    const panels = Array.from(document.querySelectorAll("[data-tab-panel]"));
+    const tabs = Array.from(document.querySelectorAll("[data-panel]"));
+    const modal = document.getElementById("modal");
+    const toast = document.getElementById("toast");
+    const messages = document.getElementById("messages");
+    const chatForm = document.getElementById("chat-form");
+    const chatInput = document.getElementById("chat-input");
+    let toastTimer;
+
+    function showToast(text) {
+      toast.textContent = text || "Готово";
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    function setPanel(id) {
+      tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.panel === id)));
+      panels.forEach((panel) => {
+        panel.style.display = panel.dataset.tabPanel === id ? "" : "none";
+        panel.hidden = panel.dataset.tabPanel !== id;
+      });
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => setPanel(tab.dataset.panel));
+    });
+
+    document.querySelectorAll("[data-open-modal]").forEach((button) => {
+      button.addEventListener("click", () => modal.classList.add("open"));
+    });
+
+    document.querySelectorAll("[data-close-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        modal.classList.remove("open");
+        if (button.dataset.toast) showToast(button.dataset.toast);
+      });
+    });
+
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) modal.classList.remove("open");
+    });
+
+    document.querySelectorAll("[data-toast]").forEach((button) => {
+      button.addEventListener("click", () => showToast(button.dataset.toast));
+    });
+
+    chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text) return;
+      const userMessage = document.createElement("div");
+      userMessage.className = "message user";
+      userMessage.textContent = text;
+      messages.append(userMessage);
+
+      const agentMessage = document.createElement("div");
+      agentMessage.className = "message agent";
+      agentMessage.textContent = "Принял команду. Добавлю это в очередь AgentBlade и покажу статус выполнения.";
+      messages.append(agentMessage);
+
+      chatInput.value = "";
+      messages.scrollTop = messages.scrollHeight;
+    });
+
+    setPanel("foundation");
+  </script>
+</body>
+</html>

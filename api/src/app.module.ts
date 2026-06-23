@@ -9,6 +9,7 @@ import { MessagesModule } from './messages/messages.module';
 import { RunsModule } from './runs/runs.module';
 import { UserProfilesModule } from './user-profiles/user-profiles.module';
 import { TasksModule } from './tasks/tasks.module';
+import { McpModule } from './mcp/mcp.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { TasksModule } from './tasks/tasks.module';
     RunsModule,
     UserProfilesModule,
     TasksModule,
+    McpModule,
   ],
 })
 export class AppModule {}

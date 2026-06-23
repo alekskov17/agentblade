@@ -1,0 +1,313 @@
+const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+const { SSEClientTransport } = require("@modelcontextprotocol/sdk/client/sse.js");
+const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
+
+const ALLOWED_TRANSPORTS = new Set(["stdio", "streamable_http", "sse"]);
+
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeStringMap(value) {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const entries = Object.entries(value)
+    .filter(([key, entryValue]) => key.trim() && typeof entryValue === "string")
+    .map(([key, entryValue]) => [key.trim(), String(entryValue).trim()])
+    .filter(([key, entryValue]) => key && entryValue);
+
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function normalizeStringArray(value) {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const items = value
+    .filter((item) => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  return items.length ? items : undefined;
+}
+
+function normalizePositiveInteger(value, fallback) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.min(Math.trunc(value), 120000);
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number.parseInt(value.trim(), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(parsed, 120000);
+    }
+  }
+
+  return fallback;
+}
+
+function normalizeProjectMcpServers(input) {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+
+  const names = new Set();
+
+  return input.flatMap((rawItem) => {
+    if (!isRecord(rawItem)) {
+      return [];
+    }
+
+    const name = String(rawItem.name || "").trim();
+    const transport = String(rawItem.transport || "").trim();
+    const enabled = rawItem.enabled !== false;
+    const allowWriteTools = rawItem.allowWriteTools === true;
+    const timeoutMs = normalizePositiveInteger(rawItem.timeoutMs, 10000);
+    const command = typeof rawItem.command === "string" ? rawItem.command.trim() : "";
+    const cwd = typeof rawItem.cwd === "string" ? rawItem.cwd.trim() : "";
+    const url = typeof rawItem.url === "string" ? rawItem.url.trim() : "";
+    const args = normalizeStringArray(rawItem.args);
+    const headers = normalizeStringMap(rawItem.headers);
+    const env = normalizeStringMap(rawItem.env);
+
+    if (!name || names.has(name.toLowerCase()) || !ALLOWED_TRANSPORTS.has(transport)) {
+      return [];
+    }
+
+    if (transport === "stdio" && !command) {
+      return [];
+    }
+
+    if ((transport === "streamable_http" || transport === "sse") && !url) {
+      return [];
+    }
+
+    names.add(name.toLowerCase());
+
+    return [{
+      name,
+      transport,
+      enabled,
+      allowWriteTools,
+      timeoutMs,
+      ...(command ? { command } : {}),
+      ...(args ? { args } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(url ? { url } : {}),
+      ...(headers ? { headers } : {}),
+      ...(env ? { env } : {}),
+    }];
+  });
+}
+
+function getProjectMcpServers(project) {
+  const preferences = project?.projectMemory?.preferencesJson || {};
+  return normalizeProjectMcpServers(preferences.mcpServers).filter((server) => server.enabled);
+}
+
+function describeServerTarget(server) {
+  if (server.transport === "stdio") {
+    return [server.command, ...(server.args || [])].filter(Boolean).join(" ");
+  }
+
+  return server.url || "";
+}
+
+function createTransport(server) {
+  if (server.transport === "stdio") {
+    return new StdioClientTransport({
+      command: server.command,
+      ...(server.args ? { args: server.args } : {}),
+      ...(server.cwd ? { cwd: server.cwd } : {}),
+      ...(server.env ? { env: server.env } : {}),
+      stderr: "pipe",
+    });
+  }
+
+  if (server.transport === "sse") {
+    return new SSEClientTransport(new URL(server.url), {
+      requestInit: server.headers ? { headers: server.headers } : undefined,
+    });
+  }
+
+  return new StreamableHTTPClientTransport(new URL(server.url), {
+    requestInit: server.headers ? { headers: server.headers } : undefined,
+  });
+}
+
+async function withTimeout(promise, timeoutMs, errorText) {
+  return await Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(errorText)), timeoutMs);
+    }),
+  ]);
+}
+
+async function withMcpClient(server, action) {
+  const transport = createTransport(server);
+  const client = new Client({
+    name: "agent-worker",
+    version: "0.1.0",
+  });
+
+  try {
+    await withTimeout(client.connect(transport), server.timeoutMs, `MCP connect timed out for ${server.name}`);
+    return await action(client);
+  } finally {
+    await transport.close().catch(() => undefined);
+  }
+}
+
+function summarizeInputSchema(inputSchema) {
+  if (!isRecord(inputSchema)) {
+    return {};
+  }
+
+  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : {};
+  const required = Array.isArray(inputSchema.required)
+    ? inputSchema.required.filter((item) => typeof item === "string")
+    : [];
+
+  return {
+    type: typeof inputSchema.type === "string" ? inputSchema.type : "object",
+    properties: Object.keys(properties).slice(0, 12),
+    required,
+  };
+}
+
+async function listToolsForProject(project) {
+  const servers = getProjectMcpServers(project);
+  const tools = [];
+
+  for (const server of servers) {
+    try {
+      const result = await withMcpClient(server, async (client) => {
+        return await withTimeout(client.listTools(), server.timeoutMs, `MCP listTools timed out for ${server.name}`);
+      });
+
+      for (const tool of result.tools || []) {
+        const readOnlyHint = tool?.annotations?.readOnlyHint !== false;
+        const destructiveHint = tool?.annotations?.destructiveHint === true;
+        const idempotentHint = tool?.annotations?.idempotentHint === true;
+        tools.push({
+          serverName: server.name,
+          serverTarget: describeServerTarget(server),
+          allowWriteTools: server.allowWriteTools,
+          toolName: tool.name,
+          description: tool.description || "",
+          annotations: {
+            readOnlyHint,
+            destructiveHint,
+            idempotentHint,
+          },
+          inputSchemaSummary: summarizeInputSchema(tool.inputSchema),
+        });
+      }
+    } catch (error) {
+      tools.push({
+        serverName: server.name,
+        serverTarget: describeServerTarget(server),
+        allowWriteTools: server.allowWriteTools,
+        toolName: "__connection_error__",
+        description: error.message,
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+        inputSchemaSummary: {},
+      });
+    }
+  }
+
+  return tools;
+}
+
+function summarizeToolResult(result) {
+  const blocks = [];
+
+  if (result && typeof result.isError === "boolean") {
+    blocks.push(`isError: ${result.isError ? "true" : "false"}`);
+  }
+
+  if (Array.isArray(result?.content) && result.content.length) {
+    const contentLines = result.content.map((item) => {
+      if (item.type === "text") {
+        return item.text;
+      }
+      if (item.type === "resource" && item.resource?.uri) {
+        return `resource:${item.resource.uri}`;
+      }
+      if (item.type === "image") {
+        return `[image:${item.mimeType || "unknown"}]`;
+      }
+      if (item.type === "audio") {
+        return `[audio:${item.mimeType || "unknown"}]`;
+      }
+      return JSON.stringify(item);
+    });
+    blocks.push(`content:\n${contentLines.join("\n")}`);
+  }
+
+  if (result?.structuredContent !== undefined) {
+    blocks.push(`structuredContent:\n${JSON.stringify(result.structuredContent, null, 2)}`);
+  }
+
+  if (result?._meta) {
+    blocks.push(`meta:\n${JSON.stringify(result._meta, null, 2)}`);
+  }
+
+  return String(blocks.join("\n\n") || "No MCP tool output returned.").slice(0, 6000);
+}
+
+async function callToolForProject(project, serverName, toolName, args) {
+  const server = getProjectMcpServers(project).find((item) => item.name === serverName);
+  if (!server) {
+    throw new Error(`Configured MCP server not found: ${serverName}`);
+  }
+
+  return await withMcpClient(server, async (client) => {
+    const toolsResult = await withTimeout(
+      client.listTools(),
+      server.timeoutMs,
+      `MCP listTools timed out for ${server.name}`
+    );
+    const toolDefinition = (toolsResult.tools || []).find((item) => item.name === toolName);
+    if (!toolDefinition) {
+      throw new Error(`MCP tool not found: ${server.name}/${toolName}`);
+    }
+    if (toolDefinition.annotations?.readOnlyHint === false && !server.allowWriteTools) {
+      throw new Error(`Write-capable MCP tool is blocked by policy: ${server.name}/${toolName}`);
+    }
+
+    const result = await withTimeout(
+      client.callTool({
+        name: toolName,
+        arguments: isRecord(args) ? args : {},
+      }),
+      server.timeoutMs,
+      `MCP callTool timed out for ${server.name}/${toolName}`
+    );
+
+    return {
+      serverName: server.name,
+      serverTarget: describeServerTarget(server),
+      toolName,
+      args: isRecord(args) ? args : {},
+      annotations: toolDefinition.annotations || {},
+      result,
+      resultSummary: summarizeToolResult(result),
+    };
+  });
+}
+
+module.exports = {
+  callToolForProject,
+  getProjectMcpServers,
+  listToolsForProject,
+};

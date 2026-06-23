@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { CreateProjectDto } from '../common/dto/create-project.dto';
 import { UpdateProjectMemoryDto } from '../common/dto/update-project-memory.dto';
 import { UpdateProjectSettingsDto } from '../common/dto/update-project-settings.dto';
+import { normalizeProjectMcpServers } from '../mcp/mcp-config';
 import { PrismaService } from '../prisma/prisma.service';
 
 type WorkspaceTreeNode = {
@@ -222,6 +223,7 @@ export class ProjectsService {
     const project = await this.getOrThrow(id);
     const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
     const currentApiSettings = (currentPreferences.apiSettings ?? {}) as Record<string, unknown>;
+    const currentMcpServers = normalizeProjectMcpServers(currentPreferences.mcpServers);
 
     if (input.userProfileId) {
       const profileExists = await this.prisma.userProfile.findUnique({
@@ -241,7 +243,18 @@ export class ProjectsService {
         ...(input.apiProvider !== undefined ? { provider: input.apiProvider } : {}),
         ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
       },
+      mcpServers: currentMcpServers,
     };
+
+    if (input.mcpServersJsonText !== undefined) {
+      const rawText = input.mcpServersJsonText.trim();
+      try {
+        const parsed = rawText ? JSON.parse(rawText) : [];
+        updatedPreferences.mcpServers = normalizeProjectMcpServers(parsed);
+      } catch {
+        throw new BadRequestException('MCP servers JSON must be a valid JSON array');
+      }
+    }
 
     return await this.prisma.project.update({
       where: { id },

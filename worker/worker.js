@@ -1,4 +1,9 @@
 const Redis = require("ioredis");
+const {
+  callToolForProject,
+  getProjectMcpServers,
+  listToolsForProject,
+} = require("./mcp-runtime");
 
 const intervalMs = 15000;
 const redisUrl = process.env.REDIS_URL || "redis://redis:6379";
@@ -209,8 +214,11 @@ function buildTaskInstructions(task) {
   return blocks.join("\n\n");
 }
 
-function buildInstructions(run, project) {
+function buildInstructions(run, project, options = {}) {
   const parts = [];
+  const extraContextBlocks = Array.isArray(options.extraContextBlocks)
+    ? options.extraContextBlocks.filter(Boolean)
+    : [];
 
   if (run.systemPromptSnapshot) {
     parts.push(run.systemPromptSnapshot);
@@ -233,6 +241,10 @@ function buildInstructions(run, project) {
   const memoryInstructions = buildMemoryInstructions(project?.projectMemory);
   if (memoryInstructions) {
     parts.push(memoryInstructions);
+  }
+
+  if (extraContextBlocks.length) {
+    parts.push(extraContextBlocks.join("\n\n"));
   }
 
   parts.push("Reply as the project assistant. Be concrete, helpful, and implementation-oriented.");
@@ -281,6 +293,208 @@ function buildInstructions(run, project) {
   );
 
   return parts.filter(Boolean).join("\n\n");
+}
+
+function summarizeJsonSchema(schema) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    return "{}";
+  }
+
+  const properties = schema.properties && typeof schema.properties === "object"
+    ? Object.keys(schema.properties).slice(0, 12)
+    : [];
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((item) => typeof item === "string").slice(0, 12)
+    : [];
+
+  return JSON.stringify({
+    type: schema.type || "object",
+    properties,
+    required,
+  });
+}
+
+function buildMcpToolPlannerInstructions(run, project, tools) {
+  const parts = [
+    "You are selecting whether an MCP tool must be used before answering the user.",
+    "Choose at most one MCP tool call.",
+    "Only choose a tool when it will materially improve the answer with external context or actions from the configured MCP server.",
+    "If no tool is needed, return server: none and tool: none.",
+  ];
+
+  const taskInstructions = buildTaskInstructions(run.task);
+  if (taskInstructions) {
+    parts.push(taskInstructions);
+  }
+
+  const memoryInstructions = buildMemoryInstructions(project?.projectMemory);
+  if (memoryInstructions) {
+    parts.push(memoryInstructions);
+  }
+
+  const toolLines = tools
+    .filter((tool) => tool.toolName !== "__connection_error__")
+    .filter((tool) => tool.allowWriteTools || tool.annotations?.readOnlyHint !== false)
+    .slice(0, 24)
+    .map((tool) =>
+      `- server=${tool.serverName}; tool=${tool.toolName}; read_only=${tool.annotations?.readOnlyHint === false ? "false" : "true"}; description=${cleanSingleLine(tool.description || "none", 220)}; input_schema=${summarizeJsonSchema(tool.inputSchemaSummary)}`
+    );
+
+  const errorLines = tools
+    .filter((tool) => tool.toolName === "__connection_error__")
+    .slice(0, 8)
+    .map((tool) => `- server=${tool.serverName}; status=unavailable; error=${cleanSingleLine(tool.description || "unknown", 220)}`);
+
+  if (toolLines.length) {
+    parts.push(`Available MCP tools:\n${toolLines.join("\n")}`);
+  }
+
+  if (errorLines.length) {
+    parts.push(`Unavailable MCP servers:\n${errorLines.join("\n")}`);
+  }
+
+  parts.push(
+    "Return exactly one machine-readable block in this format:\n"
+    + "[MCP_TOOL_CALL]\n"
+    + "server: server_name|none\n"
+    + "tool: tool_name|none\n"
+    + "arguments_json: {\"key\":\"value\"}\n"
+    + "reason: one short sentence\n"
+    + "[/MCP_TOOL_CALL]\n"
+    + "Do not add markdown fences or any text outside the block."
+  );
+
+  return parts.join("\n\n");
+}
+
+function parseMcpToolCallBlock(text) {
+  const match = String(text || "").match(/\[MCP_TOOL_CALL\]([\s\S]*?)\[\/MCP_TOOL_CALL\]/m);
+  if (!match) {
+    return null;
+  }
+
+  const block = match[1];
+  const server = cleanSingleLine(block.match(/server:\s*(.+)/i)?.[1] || "", 120);
+  const tool = cleanSingleLine(block.match(/tool:\s*(.+)/i)?.[1] || "", 120);
+  const argumentsJsonText = (block.match(/arguments_json:\s*(.+)/i)?.[1] || "").trim();
+  const reason = cleanSingleLine(block.match(/reason:\s*(.+)/i)?.[1] || "", 220);
+
+  if (!server || !tool || server.toLowerCase() === "none" || tool.toLowerCase() === "none") {
+    return null;
+  }
+
+  try {
+    const parsedArgs = argumentsJsonText ? JSON.parse(argumentsJsonText) : {};
+    if (!parsedArgs || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
+      return null;
+    }
+
+    return {
+      server,
+      tool,
+      arguments: parsedArgs,
+      reason,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildMcpAuditBlock(toolCall, toolOutcome) {
+  if (!toolCall) {
+    return "";
+  }
+
+  const lines = [
+    "[MCP_TOOL_AUDIT]",
+    `server: ${cleanSingleLine(toolCall.server || "unknown", 120)}`,
+    `tool: ${cleanSingleLine(toolCall.tool || "unknown", 120)}`,
+    `reason: ${cleanSingleLine(toolCall.reason || "none", 220)}`,
+    `arguments_json: ${JSON.stringify(toolCall.arguments || {})}`,
+  ];
+
+  if (toolOutcome?.ok) {
+    lines.push(`result_summary: ${cleanSingleLine(toolOutcome.resultSummary || "ok", 500)}`);
+  } else if (toolOutcome?.errorText) {
+    lines.push(`error: ${cleanSingleLine(toolOutcome.errorText, 500)}`);
+  }
+
+  lines.push("[/MCP_TOOL_AUDIT]");
+  return lines.join("\n");
+}
+
+async function maybeExecuteMcpTool(run, messages, project, apiKey) {
+  const configuredServers = getProjectMcpServers(project);
+  if (!configuredServers.length) {
+    return null;
+  }
+
+  const toolCatalog = await listToolsForProject(project);
+  const availableTools = toolCatalog.filter((tool) =>
+    tool.toolName !== "__connection_error__"
+    && (tool.allowWriteTools || tool.annotations?.readOnlyHint !== false)
+  );
+  if (!availableTools.length) {
+    return {
+      extraContextBlocks: [
+        "MCP runtime note:\nConfigured MCP servers are present, but no tools were available during this run.",
+      ],
+      auditText: "",
+    };
+  }
+
+  const plannerReply = await requestOpenAIResponse({
+    model: run.model || project.defaultModel || "gpt-4.1-mini",
+    apiKey,
+    instructions: buildMcpToolPlannerInstructions(run, project, toolCatalog),
+    input: buildInputMessages(messages),
+    maxOutputTokens: 500,
+  });
+
+  const toolCall = parseMcpToolCallBlock(plannerReply);
+  if (!toolCall) {
+    return {
+      extraContextBlocks: [
+        `MCP tools were available for this run (${availableTools.length}), but no MCP tool call was selected.`,
+      ],
+      auditText: "",
+    };
+  }
+
+  try {
+    const toolOutcome = await callToolForProject(project, toolCall.server, toolCall.tool, toolCall.arguments);
+    return {
+      extraContextBlocks: [
+        "MCP tool result:\n"
+        + `Server: ${toolOutcome.serverName}\n`
+        + `Tool: ${toolOutcome.toolName}\n`
+        + `Arguments: ${JSON.stringify(toolOutcome.args || {})}\n\n`
+        + `${toolOutcome.resultSummary}`,
+      ],
+      toolCall,
+      toolOutcome,
+      auditText: buildMcpAuditBlock(toolCall, {
+        ok: true,
+        resultSummary: toolOutcome.resultSummary,
+      }),
+    };
+  } catch (error) {
+    return {
+      extraContextBlocks: [
+        "MCP tool execution failed:\n"
+        + `Server: ${toolCall.server}\n`
+        + `Tool: ${toolCall.tool}\n`
+        + `Arguments: ${JSON.stringify(toolCall.arguments || {})}\n`
+        + `Error: ${error.message}`,
+      ],
+      toolCall,
+      toolOutcome: null,
+      auditText: buildMcpAuditBlock(toolCall, {
+        ok: false,
+        errorText: error.message,
+      }),
+    };
+  }
 }
 
 function cleanSingleLine(value, maxLength = 180) {
@@ -658,15 +872,27 @@ async function generateAssistantReply(run, messages, project) {
     throw new Error("No user or assistant messages available for model input.");
   }
 
-  const instructions = buildInstructions(run, resolvedProject);
+  const mcpExecution = await maybeExecuteMcpTool(run, messages, resolvedProject, apiKey);
+  const extraContextBlocks = [
+    ...(mcpExecution?.extraContextBlocks || []),
+  ];
 
-  return await requestOpenAIResponse({
+  const instructions = buildInstructions(run, resolvedProject, {
+    extraContextBlocks,
+  });
+
+  const rawReply = await requestOpenAIResponse({
     model: run.model || resolvedProject.defaultModel || "gpt-4.1-mini",
     apiKey,
     instructions,
     input,
     maxOutputTokens: run.maxTokens || resolvedProject.defaultMaxTokens || undefined
   });
+
+  return {
+    rawReply,
+    mcpAuditText: mcpExecution?.auditText || "",
+  };
 }
 
 function buildValidationInstructions(run, project) {
@@ -884,7 +1110,8 @@ async function processRun(runId) {
 
   const messagesResponse = await apiGet(`/messages?branchId=${run.branchId}`);
   const messages = messagesResponse.items || [];
-  const rawReply = await generateAssistantReply(run, messages, project);
+  const replyPayload = await generateAssistantReply(run, messages, project);
+  const rawReply = replyPayload.rawReply;
   const parsedTaskState = parseTaskStateBlock(rawReply);
   const parsedTaskStepUpdate = parseTaskStepUpdateBlock(rawReply);
   const rawTaskStateBlock = extractTaggedBlock(rawReply, "TASK_STATE");
@@ -901,7 +1128,13 @@ async function processRun(runId) {
   }
   const taskAuditSource = parsedTaskState ? "model" : "fallback";
   const taskStateAuditText = rawTaskStateBlock || buildTaskStateAuditBlock(taskState);
-  const taskStepAuditText = rawTaskStepUpdateBlock || buildTaskStepAuditBlock(parsedTaskStepUpdate);
+  const taskStepAuditText = [
+    rawTaskStepUpdateBlock || buildTaskStepAuditBlock(parsedTaskStepUpdate),
+    replyPayload.mcpAuditText || "",
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 4000);
   const validationNeeded = !!run.taskId && shouldRunValidation(taskState, reply);
 
   await apiPatch(`/runs/${run.id}/status`, {
@@ -940,7 +1173,30 @@ async function processRun(runId) {
 
   let validationOutcome = null;
   if (validationNeeded) {
-    const latestTaskBeforeValidation = await apiGet(`/tasks/${run.taskId}`);
+    let latestTaskBeforeValidation = await apiGet(`/tasks/${run.taskId}`);
+    const planningStepBeforeValidation = Array.isArray(latestTaskBeforeValidation?.steps)
+      ? latestTaskBeforeValidation.steps.find((step) => step.stage === "planning")
+      : null;
+
+    if (latestTaskBeforeValidation?.stage === "planning") {
+      if (planningStepBeforeValidation?.id && planningStepBeforeValidation.status !== "done") {
+        await apiPatch(`/task-steps/${planningStepBeforeValidation.id}`, {
+          status: "done",
+          outputText: "Planning completed automatically because the agent proceeded to execution and produced a concrete result.",
+        });
+      }
+
+      await apiPatch(`/tasks/${run.taskId}`, {
+        stage: "execution",
+        status: "active",
+        currentStep: "Execution result produced. Preparing validation.",
+        expectedAction: "agent_execute",
+        resultSummary: summarizeReply(reply),
+      });
+
+      latestTaskBeforeValidation = await apiGet(`/tasks/${run.taskId}`);
+    }
+
     const executionStepBeforeValidation = Array.isArray(latestTaskBeforeValidation?.steps)
       ? latestTaskBeforeValidation.steps.find((step) => step.stage === "execution")
       : null;

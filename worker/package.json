@@ -3,9 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "node worker.js"
+    "dev": "node worker.js",
+    "mcp:smoke": "node scripts/mcp-filesystem-smoke.js"
   },
   "dependencies": {
-    "ioredis": "^5.4.1"
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/server-filesystem": "^2026.1.14",
+    "ioredis": "^5.4.1",
+    "zod": "^4.4.3"
   }
 }
