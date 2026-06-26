@@ -2,12 +2,16 @@ export const apiBaseUrl = window.__APP_CONFIG__?.apiBaseUrl || "http://localhost
 
 export const state = {
   projects: [],
+  taskWorkflows: [],
+  taskWorkflowExecutions: {},
+  mcpAdapters: [],
   userProfiles: [],
   chats: [],
   branches: [],
   messages: [],
   runs: [],
   tasks: [],
+  scheduledJobs: [],
   workspaceTree: null,
   selectedProjectId: null,
   selectedChatId: null,
@@ -27,6 +31,162 @@ export const state = {
     payload: null,
   },
 };
+
+export function buildDefaultTaskWorkflowGraph() {
+  return {
+    version: 1,
+    startNodeKey: "start",
+    nodes: [
+      {
+        key: "start",
+        type: "start",
+        label: "Start",
+      },
+      {
+        key: "plan",
+        type: "llm_prompt",
+        label: "Planning",
+        stage: "planning",
+        config: {
+          storeAs: "planResult",
+        },
+      },
+      {
+        key: "execute",
+        type: "llm_prompt",
+        label: "Execution",
+        stage: "execution",
+        config: {
+          storeAs: "executionResult",
+        },
+      },
+      {
+        key: "validate",
+        type: "validation_stage",
+        label: "Validation",
+        stage: "validation",
+        config: {
+          storeAs: "validationResult",
+        },
+      },
+      {
+        key: "finish",
+        type: "finish",
+        label: "Finish",
+        stage: "done",
+        config: {},
+      },
+    ],
+    edges: [
+      { key: "start-plan", from: "start", to: "plan" },
+      { key: "plan-execute", from: "plan", to: "execute" },
+      { key: "execute-validate", from: "execute", to: "validate" },
+      { key: "validate-finish", from: "validate", to: "finish" },
+    ],
+  };
+}
+
+export function defaultTaskWorkflowStateMap() {
+  return {
+    planning: "plan",
+    execution: "execute",
+    validation: "validate",
+    done: "finish",
+  };
+}
+
+export function validateTaskWorkflowDefinition(graph, topLevelStateMap) {
+  const errors = [];
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const startNodes = nodes.filter((node) => node?.type === "start");
+  const finishNodes = nodes.filter((node) => node?.type === "finish");
+  const nodeKeys = new Set();
+  const adjacency = new Map();
+
+  if (startNodes.length !== 1) {
+    errors.push("Workflow must contain exactly one start node.");
+  }
+
+  if (!finishNodes.length) {
+    errors.push("Workflow must contain at least one finish node.");
+  }
+
+  nodes.forEach((node, index) => {
+    const key = String(node?.key || "").trim();
+    const type = String(node?.type || "").trim();
+
+    if (!key) {
+      errors.push(`Node at index ${index} is missing key.`);
+      return;
+    }
+
+    if (nodeKeys.has(key)) {
+      errors.push(`Duplicate node key: ${key}.`);
+    }
+    nodeKeys.add(key);
+
+    if (!type) {
+      errors.push(`Node "${key}" is missing type.`);
+    }
+  });
+
+  edges.forEach((edge, index) => {
+    const from = String(edge?.from || "").trim();
+    const to = String(edge?.to || "").trim();
+
+    if (!from || !to) {
+      errors.push(`Edge at index ${index} must define both "from" and "to".`);
+      return;
+    }
+
+    if (!nodeKeys.has(from) || !nodeKeys.has(to)) {
+      errors.push(`Edge "${edge?.key || `${from}-${to}`}" references unknown node.`);
+      return;
+    }
+
+    const targets = adjacency.get(from) || [];
+    targets.push(to);
+    adjacency.set(from, targets);
+  });
+
+  const startKey = String(graph?.startNodeKey || startNodes[0]?.key || "").trim();
+  if (!startKey || !nodeKeys.has(startKey)) {
+    errors.push("startNodeKey must point to an existing start node.");
+  }
+
+  if (startKey && nodeKeys.has(startKey) && finishNodes.length) {
+    const visited = new Set();
+    const queue = [startKey];
+
+    while (queue.length) {
+      const current = queue.shift();
+      if (!current || visited.has(current)) {
+        continue;
+      }
+      visited.add(current);
+      (adjacency.get(current) || []).forEach((target) => {
+        if (!visited.has(target)) {
+          queue.push(target);
+        }
+      });
+    }
+
+    const hasFinishPath = finishNodes.some((node) => visited.has(node.key));
+    if (!hasFinishPath) {
+      errors.push("At least one finish node must be reachable from the start node.");
+    }
+  }
+
+  const stateMap = topLevelStateMap && typeof topLevelStateMap === "object" ? topLevelStateMap : {};
+  Object.entries(stateMap).forEach(([stage, nodeKey]) => {
+    if (!nodeKeys.has(String(nodeKey || "").trim())) {
+      errors.push(`State map points stage "${stage}" to unknown node "${nodeKey}".`);
+    }
+  });
+
+  return errors;
+}
 
 export const profileTemplates = {
   developer: {
@@ -152,6 +312,7 @@ export function workerPhaseLabel(run) {
 
   if (phase === "queued") return "В очереди";
   if (phase === "running") return "Обработка запроса";
+  if (phase === "workflow_runtime") return "Исполняем lifecycle workflow";
   if (phase === "saving_audit") return "Сохраняем audit trail";
   if (phase === "pause_requested") return "Пауза запрошена";
   if (phase === "posting_message") return "Пишем ответ в чат";
@@ -169,6 +330,7 @@ export function progressByRun(run) {
 
   if (phase === "queued") return 24;
   if (phase === "running") return 46;
+  if (phase === "workflow_runtime") return 42;
   if (phase === "saving_audit") return 64;
   if (phase === "posting_message") return 80;
   if (phase === "validating_result") return 86;

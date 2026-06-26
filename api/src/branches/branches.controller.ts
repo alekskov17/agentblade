@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { CreateBranchDto } from '../common/dto/create-branch.dto';
 import { UpdateBranchDto } from '../common/dto/update-branch.dto';
 import { BranchesService } from './branches.service';
@@ -27,5 +27,10 @@ export class BranchesController {
   @Patch(':id')
   async update(@Param('id') id: string, @Body() body: UpdateBranchDto) {
     return await this.branchesService.update(id, body);
+  }
+
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    return await this.branchesService.remove(id);
   }
 }

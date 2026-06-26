@@ -5,7 +5,7 @@ import * as path from 'path';
 import { CreateProjectDto } from '../common/dto/create-project.dto';
 import { UpdateProjectMemoryDto } from '../common/dto/update-project-memory.dto';
 import { UpdateProjectSettingsDto } from '../common/dto/update-project-settings.dto';
-import { normalizeProjectMcpServers } from '../mcp/mcp-config';
+import { normalizeProjectMcpServers, ProjectMcpServerConfig } from '../mcp/mcp-config';
 import { PrismaService } from '../prisma/prisma.service';
 
 type WorkspaceTreeNode = {
@@ -25,11 +25,17 @@ export class ProjectsService {
         workspace: true,
         projectMemory: true,
         userProfile: true,
+        activeTaskWorkflowDefinition: {
+          include: {
+            activeVersion: true,
+          },
+        },
       },
       orderBy: { updatedAt: 'desc' },
     });
 
-    return await this.ensureUserProfilesForProjects(projects);
+    const withProfiles = await this.ensureUserProfilesForProjects(projects);
+    return withProfiles.map((p) => this.injectSystemMcpServers(p));
   }
 
   create(input: CreateProjectDto) {
@@ -79,6 +85,11 @@ export class ProjectsService {
         workspace: true,
         projectMemory: true,
         userProfile: true,
+        activeTaskWorkflowDefinition: {
+          include: {
+            activeVersion: true,
+          },
+        },
       },
     });
   }
@@ -90,6 +101,11 @@ export class ProjectsService {
         workspace: true,
         projectMemory: true,
         userProfile: true,
+        activeTaskWorkflowDefinition: {
+          include: {
+            activeVersion: true,
+          },
+        },
       },
     });
 
@@ -97,7 +113,8 @@ export class ProjectsService {
       throw new NotFoundException(`Project ${id} not found`);
     }
 
-    return await this.ensureUserProfileForProject(project);
+    const withProfile = await this.ensureUserProfileForProject(project);
+    return this.injectSystemMcpServers(withProfile);
   }
 
   async exists(id: string): Promise<void> {
@@ -189,7 +206,7 @@ export class ProjectsService {
   }
 
   async updateProjectMemory(id: string, input: UpdateProjectMemoryDto) {
-    await this.exists(id);
+    const project = await this.getOrThrow(id);
 
     const data: Prisma.ProjectMemoryUpdateInput = {
       version: {
@@ -202,7 +219,12 @@ export class ProjectsService {
     }
 
     if (input.preferencesJson !== undefined) {
-      data.preferencesJson = input.preferencesJson as Prisma.InputJsonValue;
+      const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+      const nextPreferences = await this.buildResolvedMcpPreferences(
+        currentPreferences,
+        input.preferencesJson,
+      );
+      data.preferencesJson = nextPreferences as Prisma.InputJsonValue;
     }
 
     if (input.projectDecisionsJson !== undefined) {
@@ -223,7 +245,10 @@ export class ProjectsService {
     const project = await this.getOrThrow(id);
     const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
     const currentApiSettings = (currentPreferences.apiSettings ?? {}) as Record<string, unknown>;
-    const currentMcpServers = normalizeProjectMcpServers(currentPreferences.mcpServers);
+    const currentMcpServers = normalizeProjectMcpServers(
+      currentPreferences.mcpServersManual ?? currentPreferences.mcpServers,
+    );
+    const currentAdapterIds = this.normalizeStringIdArray(currentPreferences.mcpAdapterIds);
 
     if (input.userProfileId) {
       const profileExists = await this.prisma.userProfile.findUnique({
@@ -243,18 +268,24 @@ export class ProjectsService {
         ...(input.apiProvider !== undefined ? { provider: input.apiProvider } : {}),
         ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
       },
-      mcpServers: currentMcpServers,
+      mcpAdapterIds: currentAdapterIds,
+      mcpServersManual: currentMcpServers,
     };
 
     if (input.mcpServersJsonText !== undefined) {
       const rawText = input.mcpServersJsonText.trim();
       try {
         const parsed = rawText ? JSON.parse(rawText) : [];
-        updatedPreferences.mcpServers = normalizeProjectMcpServers(parsed);
+        updatedPreferences.mcpServersManual = normalizeProjectMcpServers(parsed);
       } catch {
         throw new BadRequestException('MCP servers JSON must be a valid JSON array');
       }
     }
+
+    const resolvedPreferences = await this.buildResolvedMcpPreferences(
+      currentPreferences,
+      updatedPreferences,
+    );
 
     return await this.prisma.project.update({
       where: { id },
@@ -265,7 +296,7 @@ export class ProjectsService {
           : {}),
         projectMemory: {
           update: {
-            preferencesJson: updatedPreferences as Prisma.InputJsonValue,
+            preferencesJson: resolvedPreferences as Prisma.InputJsonValue,
             version: {
               increment: 1,
             },
@@ -276,6 +307,11 @@ export class ProjectsService {
         workspace: true,
         projectMemory: true,
         userProfile: true,
+        activeTaskWorkflowDefinition: {
+          include: {
+            activeVersion: true,
+          },
+        },
       },
     });
   }
@@ -300,6 +336,152 @@ export class ProjectsService {
         forbiddenActions: '',
       },
     };
+  }
+
+  private normalizeStringIdArray(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+
+    return value
+      .filter((item) => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  private sanitizeAdapterServerName(name: string): string {
+    return name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'adapter';
+  }
+
+  private async buildResolvedMcpPreferences(
+    currentPreferences: Record<string, unknown>,
+    nextPreferencesInput: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const nextPreferences: Record<string, unknown> = {
+      ...currentPreferences,
+      ...nextPreferencesInput,
+    };
+
+    const manualServers = normalizeProjectMcpServers(
+      nextPreferences.mcpServersManual ?? currentPreferences.mcpServersManual ?? currentPreferences.mcpServers,
+    );
+    const adapterIds = this.normalizeStringIdArray(
+      nextPreferences.mcpAdapterIds ?? currentPreferences.mcpAdapterIds,
+    );
+    const generatedServers = await this.buildGeneratedMcpServers(adapterIds);
+    const systemServers = this.buildSystemMcpServers();
+
+    return {
+      ...nextPreferences,
+      mcpAdapterIds: adapterIds,
+      mcpServersManual: manualServers,
+      mcpServersGenerated: generatedServers,
+      mcpServersSystem: systemServers,
+      mcpServers: this.mergeMcpServers(systemServers, manualServers, generatedServers),
+    };
+  }
+
+  private buildSystemMcpServers(): ProjectMcpServerConfig[] {
+    const apiBaseUrl = (
+      process.env.MANAGED_MCP_BASE_URL
+      || process.env.API_BASE_URL
+      || 'http://api:4000/api'
+    ).replace(/\/$/, '');
+
+    return [
+      {
+        name: 'system-scheduled-jobs',
+        transport: 'streamable_http',
+        enabled: true,
+        allowWriteTools: true,
+        timeoutMs: 15000,
+        sourceType: 'system',
+        url: `${apiBaseUrl}/mcp/system/scheduled-jobs`,
+      },
+    ];
+  }
+
+  private injectSystemMcpServers<T extends { projectMemory?: { preferencesJson?: unknown } | null }>(project: T): T {
+    if (!project.projectMemory) return project;
+
+    const prefs = (project.projectMemory.preferencesJson ?? {}) as Record<string, unknown>;
+    const systemServers = this.buildSystemMcpServers();
+    const manualServers = normalizeProjectMcpServers(
+      prefs.mcpServersManual ?? prefs.mcpServers,
+    );
+    const generatedServers = normalizeProjectMcpServers(prefs.mcpServersGenerated);
+
+    return {
+      ...project,
+      projectMemory: {
+        ...project.projectMemory,
+        preferencesJson: {
+          ...prefs,
+          mcpServersSystem: systemServers,
+          mcpServers: this.mergeMcpServers(systemServers, manualServers, generatedServers),
+        },
+      },
+    };
+  }
+
+  private mergeMcpServers(
+    systemServers: ProjectMcpServerConfig[],
+    manualServers: ProjectMcpServerConfig[],
+    generatedServers: ProjectMcpServerConfig[],
+  ): ProjectMcpServerConfig[] {
+    const usedNames = new Set<string>();
+    const merged: ProjectMcpServerConfig[] = [];
+
+    for (const server of [...systemServers, ...manualServers, ...generatedServers]) {
+      const key = server.name.toLowerCase();
+      if (usedNames.has(key)) {
+        continue;
+      }
+      usedNames.add(key);
+      merged.push(server);
+    }
+
+    return merged;
+  }
+
+  private async buildGeneratedMcpServers(
+    adapterIds: string[],
+  ): Promise<ProjectMcpServerConfig[]> {
+    if (!adapterIds.length) {
+      return [];
+    }
+
+    const adapters = await this.prisma.mcpAdapter.findMany({
+      where: {
+        id: { in: adapterIds },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const managedMcpBaseUrl = (
+      process.env.MANAGED_MCP_BASE_URL
+      || process.env.API_BASE_URL
+      || 'http://api:4000/api'
+    ).replace(/\/$/, '');
+
+    return adapters.map((adapter) => ({
+      name: `adapter-${this.sanitizeAdapterServerName(adapter.name)}`,
+      transport: 'streamable_http',
+      enabled: adapter.status === 'ready',
+      allowWriteTools: !adapter.readOnly,
+      timeoutMs: 10000,
+      sourceType: 'adapter',
+      sourceAdapterId: adapter.id,
+      sourceAdapterName: adapter.name,
+      url: `${managedMcpBaseUrl}/mcp-adapters/${adapter.id}/runtime`,
+      headers: {
+        'X-Agent-Adapter-Id': adapter.id,
+      },
+    }));
   }
 
   private async ensureUserProfilesForProjects<
@@ -337,6 +519,11 @@ export class ProjectsService {
         workspace: true,
         projectMemory: true,
         userProfile: true,
+        activeTaskWorkflowDefinition: {
+          include: {
+            activeVersion: true,
+          },
+        },
       },
     });
 

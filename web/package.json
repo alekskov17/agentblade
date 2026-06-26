@@ -3,6 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
+    "build:task-workflow-builder": "node scripts/build-task-workflow-builder.mjs",
     "dev": "node server.js"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.11.1",
+    "esbuild": "^0.28.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
   }
 }

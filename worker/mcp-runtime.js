@@ -109,6 +109,24 @@ function getProjectMcpServers(project) {
   return normalizeProjectMcpServers(preferences.mcpServers).filter((server) => server.enabled);
 }
 
+function getSystemMcpServers() {
+  const apiBaseUrl = process.env.API_BASE_URL || "http://api:4000/api";
+  return [
+    {
+      name: "system-scheduled-jobs",
+      transport: "streamable_http",
+      url: `${apiBaseUrl}/mcp/system/scheduled-jobs`,
+      enabled: true,
+      allowWriteTools: true,
+      timeoutMs: 15000,
+    },
+  ];
+}
+
+function getAllMcpServers(project) {
+  return [...getSystemMcpServers(), ...getProjectMcpServers(project)];
+}
+
 function describeServerTarget(server) {
   if (server.transport === "stdio") {
     return [server.command, ...(server.args || [])].filter(Boolean).join(" ");
@@ -173,15 +191,42 @@ function summarizeInputSchema(inputSchema) {
     ? inputSchema.required.filter((item) => typeof item === "string")
     : [];
 
+  // Keep full property details (type, const, description, oneOf, enum, required) so the model
+  // knows exactly what values are accepted for each field.
+  const fullProperties = {};
+  for (const [key, prop] of Object.entries(properties).slice(0, 16)) {
+    if (!isRecord(prop)) continue;
+    const entry = {};
+    if (prop.type) entry.type = prop.type;
+    if (prop.const !== undefined) entry.const = prop.const;
+    if (prop.enum) entry.enum = prop.enum;
+    if (prop.description) entry.description = String(prop.description).slice(0, 200);
+    if (Array.isArray(prop.oneOf)) entry.oneOf = prop.oneOf;
+    if (isRecord(prop.properties)) {
+      entry.properties = {};
+      for (const [k2, p2] of Object.entries(prop.properties).slice(0, 12)) {
+        if (!isRecord(p2)) continue;
+        const e2 = {};
+        if (p2.type) e2.type = p2.type;
+        if (p2.const !== undefined) e2.const = p2.const;
+        if (p2.enum) e2.enum = p2.enum;
+        if (p2.description) e2.description = String(p2.description).slice(0, 160);
+        entry.properties[k2] = e2;
+      }
+      if (Array.isArray(prop.required)) entry.required = prop.required;
+    }
+    fullProperties[key] = entry;
+  }
+
   return {
     type: typeof inputSchema.type === "string" ? inputSchema.type : "object",
-    properties: Object.keys(properties).slice(0, 12),
+    properties: fullProperties,
     required,
   };
 }
 
 async function listToolsForProject(project) {
-  const servers = getProjectMcpServers(project);
+  const servers = getAllMcpServers(project);
   const tools = [];
 
   for (const server of servers) {
@@ -266,7 +311,7 @@ function summarizeToolResult(result) {
 }
 
 async function callToolForProject(project, serverName, toolName, args) {
-  const server = getProjectMcpServers(project).find((item) => item.name === serverName);
+  const server = getAllMcpServers(project).find((item) => item.name === serverName);
   if (!server) {
     throw new Error(`Configured MCP server not found: ${serverName}`);
   }
@@ -308,6 +353,8 @@ async function callToolForProject(project, serverName, toolName, args) {
 
 module.exports = {
   callToolForProject,
+  getAllMcpServers,
   getProjectMcpServers,
+  getSystemMcpServers,
   listToolsForProject,
 };

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { CreateChatDto } from '../common/dto/create-chat.dto';
 import { ChatsService } from './chats.service';
 
@@ -21,5 +21,10 @@ export class ChatsController {
   @Get(':id')
   async get(@Param('id') id: string) {
     return await this.chatsService.getOrThrow(id);
+  }
+
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    return await this.chatsService.remove(id);
   }
 }

@@ -5,6 +5,7 @@ export function bindEvents(ctx) {
   el("create-branch").addEventListener("click", () => ctx.withUiError(actions.createBranch));
   el("send-message").addEventListener("click", () => ctx.withUiError(actions.sendMessage));
   el("create-run").addEventListener("click", () => ctx.withUiError(actions.createRun));
+  el("open-mcp-adapters").addEventListener("click", () => renderer.openSlidePanel("mcp-adapters"));
   el("open-mcp-servers").addEventListener("click", () => renderer.openSlidePanel("mcp-servers"));
   el("slide-panel-close").addEventListener("click", renderer.closeSlidePanel);
   el("slide-panel-overlay").addEventListener("click", renderer.closeSlidePanel);

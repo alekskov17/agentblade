@@ -1,9 +1,46 @@
 const Redis = require("ioredis");
 const {
   callToolForProject,
+  getAllMcpServers,
   getProjectMcpServers,
   listToolsForProject,
 } = require("./mcp-runtime");
+const {
+  buildWorkflowContextBlocks,
+  findNodeByStage,
+  resolveExecutionPlan,
+} = require("./task-workflow-engine");
+const {
+  createWorkflowRuntime,
+} = require("./workflow-runtime");
+const {
+  createWorkflowNodeHandlers,
+} = require("./workflow-node-handlers");
+const {
+  createWorkflowTaskAdapter,
+} = require("./workflow-task-adapter");
+const {
+  executeWorkflowRoute,
+} = require("./workflow-route-executor");
+const {
+  executeWorkflowRun,
+} = require("./workflow-runner");
+const {
+  syncTaskAfterRun,
+} = require("./workflow-task-sync");
+const {
+  executeReplyLifecycle,
+} = require("./workflow-reply-runner");
+const {
+  finalizeRunLifecycle,
+  prepareTaskForValidation,
+} = require("./workflow-run-coordinator");
+const {
+  executeDoneFinishPath,
+} = require("./workflow-finish-helper");
+const {
+  createWorkerExecutionContext,
+} = require("./worker-execution-context");
 
 const intervalMs = 15000;
 const redisUrl = process.env.REDIS_URL || "redis://redis:6379";
@@ -34,7 +71,8 @@ async function apiPost(path, body) {
     body: JSON.stringify(body)
   });
   if (!response.ok) {
-    throw new Error(`POST ${path} failed with ${response.status}`);
+    const text = await response.text().catch(() => "");
+    throw new Error(`POST ${path} failed with ${response.status}: ${text.slice(0, 300)}`);
   }
   return response.json();
 }
@@ -49,6 +87,347 @@ async function apiPatch(path, body) {
     throw new Error(`PATCH ${path} failed with ${response.status}`);
   }
   return response.json();
+}
+
+async function executeWorkflowTail(runtime, params) {
+  if (!runtime?.isEnabled()) {
+    return {
+      appliedStage: "",
+      finishedNodeKey: "",
+    };
+  }
+
+  const {
+    startNodeKey,
+    fromNodeKey,
+    sharedState,
+    taskPatchesByStage,
+    replySummary,
+  } = params;
+  const routeResult = await executeWorkflowRoute({
+    runtime,
+    startNodeKey,
+    initialContext: {
+      ...sharedState,
+      fromNodeKey,
+      appliedStage: "",
+      replySummary,
+    },
+    maxSteps: 8,
+    routeHandlers: {
+      condition: async ({ runtime: routeRuntime, node, context, previousNodeKey, defaultNextNodeKey }) => {
+        const conditionResult = await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              state: context,
+            },
+            outputJson: {
+              decision: defaultNextNodeKey || "none",
+            },
+            fromNodeKey: previousNodeKey,
+            nextNodeKey: defaultNextNodeKey,
+            stateJson: {
+              ...sharedState,
+              ...context,
+            },
+          },
+        }]);
+
+        return {
+          nextNodeKey: conditionResult[0]?.result?.nextNodeKey || defaultNextNodeKey,
+          contextPatch: {},
+          stop: false,
+        };
+      },
+      set_task_state: async ({ runtime: routeRuntime, node, context, previousNodeKey, defaultNextNodeKey }) => {
+        const nodeStage = String(node.stage || "").trim().toLowerCase();
+        const taskPatch = taskPatchesByStage?.[nodeStage] || null;
+        await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              targetStage: nodeStage || "active",
+              taskId: routeRuntime.state.taskId,
+            },
+            outputJson: {
+              result: `task_updated_for_${nodeStage || "state"}`,
+              replySummary: context.replySummary || replySummary,
+            },
+            fromNodeKey: previousNodeKey,
+            nextNodeKey: defaultNextNodeKey,
+            taskPatch,
+            stateJson: {
+              ...sharedState,
+              ...context,
+              taskStage: nodeStage || context.taskStage || "",
+            },
+          },
+        }]);
+
+        return {
+          nextNodeKey: defaultNextNodeKey,
+          contextPatch: {
+            appliedStage: nodeStage || context.appliedStage || "",
+            taskStage: nodeStage || context.taskStage || "",
+          },
+          stop: false,
+        };
+      },
+      finish: async ({ runtime: routeRuntime, node, context, previousNodeKey }) => {
+        await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              finalTaskStage: context.taskStage || context.appliedStage || "",
+              runStatus: "completed",
+            },
+            outputJson: {
+              finalTaskStage: context.taskStage || context.appliedStage || "",
+              resultSummary: context.replySummary || replySummary,
+            },
+            fromNodeKey: previousNodeKey,
+            nextNodeKey: node.key,
+            stateJson: {
+              ...sharedState,
+              ...context,
+              taskStage: context.taskStage || context.appliedStage || "",
+            },
+          },
+        }]);
+
+        return {
+          nextNodeKey: node.key,
+          contextPatch: {},
+          stop: true,
+        };
+      },
+    },
+  });
+
+  return {
+    appliedStage: routeResult.context.appliedStage || "",
+    finishedNodeKey: routeResult.lastNodeKey || "",
+  };
+}
+
+async function executeWorkflowPrelude(runtime, params) {
+  if (!runtime?.isEnabled()) {
+    return {
+      promptNodeKey: "",
+      startNodeKey: "",
+    };
+  }
+
+  const {
+    run,
+    taskState,
+    reply,
+    validationNeeded,
+  } = params;
+  const startNodeKey = runtime.executionPlan.startNodeKey;
+
+  const routeResult = await executeWorkflowRoute({
+    runtime,
+    startNodeKey,
+    initialContext: {
+      startNodeKey,
+      taskStage: run.task?.stage || "planning",
+      expectedAction: run.task?.expectedAction || "",
+      taskTitle: run.task?.title || "",
+      replySummary: summarizeReply(reply, 800),
+      normalizedTaskState: taskState,
+      validationNeeded,
+    },
+    maxSteps: 4,
+    routeHandlers: {
+      start: async ({ runtime: routeRuntime, node, context, defaultNextNodeKey }) => {
+        await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              stage: context.taskStage,
+              expectedAction: context.expectedAction,
+            },
+            outputJson: {
+              result: "entered_workflow_runtime",
+              nextNodeKey: defaultNextNodeKey || null,
+            },
+            nextNodeKey: defaultNextNodeKey || null,
+            stateJson: {
+              startNodeKey: node.key,
+            },
+          },
+        }]);
+
+        return {
+          nextNodeKey: defaultNextNodeKey,
+          contextPatch: {},
+          stop: false,
+        };
+      },
+      llm_prompt: async ({ runtime: routeRuntime, node, context, previousNodeKey }) => {
+        await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              taskStage: context.taskStage,
+              taskTitle: context.taskTitle,
+              expectedAction: context.expectedAction,
+            },
+            outputJson: {
+              replySummary: context.replySummary,
+              stage: context.normalizedTaskState.stage,
+              expectedAction: context.normalizedTaskState.expectedAction,
+              validationNeeded: context.validationNeeded,
+            },
+            fromNodeKey: previousNodeKey,
+            stateJson: {
+              taskState: context.normalizedTaskState,
+              validationNeeded: context.validationNeeded,
+            },
+          },
+        }]);
+
+        return {
+          nextNodeKey: "",
+          contextPatch: {
+            promptNodeKey: node.key,
+          },
+          stop: true,
+        };
+      },
+    },
+  });
+
+  return {
+    promptNodeKey: routeResult.context.promptNodeKey || "",
+    startNodeKey,
+  };
+}
+
+async function executeWorkflowValidationRoute(runtime, params) {
+  if (!runtime?.isEnabled()) {
+    return {
+      validationNodeKey: "",
+      executionNodeKey: "",
+    };
+  }
+
+  const {
+    run,
+    taskState,
+    reply,
+    validationOutcome,
+    fromNodeKey,
+  } = params;
+  const executionNode = runtime.getNodeForStage("execution");
+  const validationStateNode = findWorkflowNodeByType(runtime.executionPlan, "set_task_state", "validation")
+    || findWorkflowNodeByType(runtime.executionPlan, "set_task_state");
+  const validationNode = runtime.getNodeForStage("validation");
+
+  const startNodeKey = executionNode?.key || validationStateNode?.key || validationNode?.key || "";
+  if (!startNodeKey) {
+    return {
+      validationNodeKey: "",
+      executionNodeKey: "",
+    };
+  }
+
+  const validationTaskPatch = {
+    stage: "validation",
+    status: "active",
+    currentStep: "Validate the produced result against the task requirements and project constraints.",
+    expectedAction: "agent_validate",
+    resultSummary: summarizeReply(reply),
+  };
+
+  const routeResult = await executeWorkflowRoute({
+    runtime,
+    startNodeKey,
+    initialContext: {
+      fromNodeKey,
+      taskStage: taskState.stage,
+      replySummary: summarizeReply(reply, 800),
+      validationOutcome,
+      validationTaskPatch,
+    },
+    maxSteps: 6,
+    routeHandlers: {
+      llm_prompt: async ({ runtime: routeRuntime, node, context, previousNodeKey, defaultNextNodeKey }) => {
+        await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              replySummary: context.replySummary,
+              sourceStage: context.taskStage,
+            },
+            outputJson: String(node.stage || "").trim().toLowerCase() === "validation"
+              ? {
+                  verdict: context.validationOutcome.validationResult.verdict,
+                  nextStage: context.validationOutcome.validationResult.nextStage,
+                  summary: context.validationOutcome.validationResult.summary,
+                }
+              : {
+                  result: "execution_result_prepared",
+                  taskStage: "validation",
+                  replySummary: context.replySummary,
+                },
+            fromNodeKey: previousNodeKey,
+            nextNodeKey: defaultNextNodeKey || null,
+            stateJson: String(node.stage || "").trim().toLowerCase() === "validation"
+              ? {
+                  validationResult: context.validationOutcome.validationResult,
+                }
+              : {
+                  taskStage: "validation",
+                },
+          },
+        }]);
+
+        return {
+          nextNodeKey: defaultNextNodeKey || "",
+          contextPatch: String(node.stage || "").trim().toLowerCase() === "validation"
+            ? { validationNodeKey: node.key }
+            : { executionNodeKey: node.key, taskStage: "validation" },
+          stop: String(node.stage || "").trim().toLowerCase() === "validation",
+        };
+      },
+      set_task_state: async ({ runtime: routeRuntime, node, context, previousNodeKey, defaultNextNodeKey }) => {
+        await routeRuntime.runPlannedPath([{
+          node,
+          payload: {
+            inputJson: {
+              targetStage: "validation",
+              taskId: run.taskId,
+            },
+            outputJson: {
+              result: "task_updated_for_validation",
+            },
+            fromNodeKey: previousNodeKey,
+            nextNodeKey: defaultNextNodeKey || null,
+            taskPatch: context.validationTaskPatch,
+            stateJson: {
+              taskStage: "validation",
+            },
+          },
+        }]);
+
+        return {
+          nextNodeKey: defaultNextNodeKey || "",
+          contextPatch: {
+            taskStage: "validation",
+          },
+          stop: false,
+        };
+      },
+    },
+  });
+
+  return {
+    validationNodeKey: routeResult.context.validationNodeKey || "",
+    executionNodeKey: routeResult.context.executionNodeKey || "",
+  };
 }
 
 function extractApiSettings(project) {
@@ -219,6 +598,13 @@ function buildInstructions(run, project, options = {}) {
   const extraContextBlocks = Array.isArray(options.extraContextBlocks)
     ? options.extraContextBlocks.filter(Boolean)
     : [];
+  const executionPlan = options.executionPlan || null;
+  const workflowGraph = executionPlan?.workflowGraph || null;
+  const workflowActive = executionPlan?.engine === "workflow";
+  const hasTask = Boolean(run?.taskId);
+  const hasPlanNode = workflowGraph
+    ? workflowGraph.nodes.some((n) => String(n.stage || "").trim() === "planning")
+    : hasTask; // only assume planning when there's a task and no workflow graph
 
   if (run.systemPromptSnapshot) {
     parts.push(run.systemPromptSnapshot);
@@ -247,6 +633,51 @@ function buildInstructions(run, project, options = {}) {
     parts.push(extraContextBlocks.join("\n\n"));
   }
 
+  const nowIso = new Date().toISOString();
+  const in5min = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const in1h = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  parts.push(
+    "Platform capability — scheduled jobs:\n"
+    + "You have access to the system-scheduled-jobs MCP server which lets you create, list, update, and delete scheduled jobs.\n"
+    + "Use it when the user asks to run something on a schedule, at a specific time, or periodically.\n"
+    + "\n"
+    + "Current runtime context (use these exact values in tool arguments):\n"
+    + `  projectId: "${run.projectId}"\n`
+    + `  chatId: "${run.chatId || ""}"\n`
+    + `  branchId: "${run.branchId || ""}"\n`
+    + `  current time (UTC): ${nowIso}\n`
+    + `  5 minutes from now: ${in5min}\n`
+    + `  1 hour from now: ${in1h}\n`
+    + "\n"
+    + "Tool reference:\n"
+    + "  list_scheduled_jobs(projectId) — list existing scheduled jobs for this project\n"
+    + "  create_scheduled_job — schedule a new agent run. Required args:\n"
+    + `    projectId: "${run.projectId}"\n`
+    + "    name: string — human-readable label\n"
+    + "    kind: \"agent-run\"\n"
+    + "    scheduleJson — MUST have a flat \"type\" key, one of:\n"
+    + `      once in 5 min:    {\"type\":\"once\",\"runAt\":\"${in5min}\"}\n`
+    + `      once in 1 hour:   {\"type\":\"once\",\"runAt\":\"${in1h}\"}\n`
+    + "      cron weekdays 9am:{\"type\":\"cron\",\"cron\":\"0 9 * * 1-5\"}\n"
+    + "      every hour:       {\"type\":\"interval\",\"intervalMs\":3600000}\n"
+    + "    WRONG scheduleJson: {\"once\":{...}} or {\"intervalSeconds\":...} — use the flat forms above.\n"
+    + "    targetJson — type MUST be the string \"run\", NOT \"command\" or \"script\":\n"
+    + `      {\"type\":\"run\",\"prompt\":\"<what the agent should do>\",\"chatId\":\"${run.chatId || ""}\",\"branchId\":\"${run.branchId || ""}\"}\n`
+    + "  update_scheduled_job(id, status) — pause/resume/cancel: status = active|paused|cancelled\n"
+    + "  delete_scheduled_job(id) — permanently delete\n"
+    + "\n"
+    + "Rules:\n"
+    + "  - Always confirm with the user before creating or modifying a scheduled job.\n"
+    + "  - Use the projectId, chatId, branchId from the runtime context above — do not guess or ask the user for them.\n"
+    + "  - For 'in N minutes/hours' requests compute runAt from current time above."
+  );
+  parts.push(
+    "MCP tool usage rule:\n"
+    + "Before answering any request that involves files, directories, code, external data, scheduled operations, or any action in the project environment — "
+    + "first check whether an available MCP tool can fulfil or improve the answer. "
+    + "If a suitable MCP tool exists, call it and use its result as the basis for your response. "
+    + "Only answer from memory when no relevant MCP tool is available or the question is clearly conceptual."
+  );
   parts.push("Reply as the project assistant. Be concrete, helpful, and implementation-oriented.");
   parts.push(
     "Instruction priority order:\n"
@@ -262,35 +693,47 @@ function buildInstructions(run, project, options = {}) {
     "Treat requested implementation stack, programming language, framework, runtime version, and architecture restrictions from project memory as binding engineering constraints. "
     + "Example: if the project is restricted to PHP 8.2, do not generate Python implementation for that task unless the project memory or system instructions are explicitly changed."
   );
-  parts.push(
-    "Treat planning as a real state machine stage. When the request is new, first decide whether you already have enough information to execute. "
-    + "If you need to outline the approach, list steps, ask clarifying questions, surface risks, or wait for user confirmation, keep stage=planning. "
-    + "When the current task stage is planning, do not start implementation in this response. Produce the plan, show the intended execution path, and wait for explicit user confirmation. "
-    + "For that waiting state use expected_action=user_confirm_plan. "
-    + "Move to stage=execution only when you are actively implementing or continuing implementation. "
-    + "Use stage=validation when execution is mostly complete and the next action is review, testing, or verification. "
-    + "Use stage=done only when the task is actually finished."
-  );
-  parts.push(
-    "At the very end of your answer append a machine-readable block in this exact format:\n"
-    + "[TASK_STATE]\n"
-    + "stage: planning|execution|validation|done|blocked\n"
-    + "current_step: one short sentence\n"
-    + "expected_action: one short snake_case action\n"
-    + "[/TASK_STATE]\n"
-    + "Do not add extra keys. Keep each value on one line."
-  );
-  parts.push(
-    "After TASK_STATE append one more machine-readable block in this exact format:\n"
-    + "[TASK_STEP_UPDATE]\n"
-    + "complete_step: 1|2|3|none\n"
-    + "activate_step: 1|2|3|none\n"
-    + "new_step_title: one short sentence or none\n"
-    + "new_step_stage: planning|execution|validation|none\n"
-    + "new_step_description: one short sentence or none\n"
-    + "[/TASK_STEP_UPDATE]\n"
-    + "Use none when no update is needed."
-  );
+  if (hasTask) {
+    if (hasPlanNode) {
+      parts.push(
+        "Treat planning as a real state machine stage. When the request is new, first decide whether you already have enough information to execute. "
+        + "If you need to outline the approach, list steps, ask clarifying questions, surface risks, or wait for user confirmation, keep stage=planning. "
+        + "When the current task stage is planning, do not start implementation in this response. Produce the plan, show the intended execution path, and wait for explicit user confirmation. "
+        + "For that waiting state use expected_action=user_confirm_plan. "
+        + "Move to stage=execution only when you are actively implementing or continuing implementation. "
+        + "Use stage=validation when execution is mostly complete and the next action is review, testing, or verification. "
+        + "Use stage=done only when the task is actually finished."
+      );
+    } else {
+      parts.push(
+        "The active workflow has no planning stage. "
+        + "Do NOT produce a plan, do NOT ask for confirmation, do NOT wait for user approval. "
+        + "Execute the task directly in this response. "
+        + "Use stage=execution when working on the task. "
+        + "Use stage=done when the task is finished."
+      );
+    }
+    parts.push(
+      "At the very end of your answer append a machine-readable block in this exact format:\n"
+      + "[TASK_STATE]\n"
+      + "stage: planning|execution|validation|done|blocked\n"
+      + "current_step: one short sentence\n"
+      + "expected_action: one short snake_case action\n"
+      + "[/TASK_STATE]\n"
+      + "Do not add extra keys. Keep each value on one line."
+    );
+    parts.push(
+      "After TASK_STATE append one more machine-readable block in this exact format:\n"
+      + "[TASK_STEP_UPDATE]\n"
+      + "complete_step: 1|2|3|none\n"
+      + "activate_step: 1|2|3|none\n"
+      + "new_step_title: one short sentence or none\n"
+      + "new_step_stage: planning|execution|validation|none\n"
+      + "new_step_description: one short sentence or none\n"
+      + "[/TASK_STEP_UPDATE]\n"
+      + "Use none when no update is needed."
+    );
+  }
 
   return parts.filter(Boolean).join("\n\n");
 }
@@ -300,11 +743,13 @@ function summarizeJsonSchema(schema) {
     return "{}";
   }
 
-  const properties = schema.properties && typeof schema.properties === "object"
-    ? Object.keys(schema.properties).slice(0, 12)
-    : [];
   const required = Array.isArray(schema.required)
     ? schema.required.filter((item) => typeof item === "string").slice(0, 12)
+    : [];
+
+  // Pass full property details so the model knows exact types, enums, consts, and nested schemas.
+  const properties = schema.properties && typeof schema.properties === "object"
+    ? schema.properties
     : [];
 
   return JSON.stringify({
@@ -315,11 +760,29 @@ function summarizeJsonSchema(schema) {
 }
 
 function buildMcpToolPlannerInstructions(run, project, tools) {
+  const nowIso = new Date().toISOString();
+  const in5min = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const in1h = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   const parts = [
     "You are selecting whether an MCP tool must be used before answering the user.",
     "Choose at most one MCP tool call.",
     "Only choose a tool when it will materially improve the answer with external context or actions from the configured MCP server.",
     "If no tool is needed, return server: none and tool: none.",
+    "MANDATORY tool usage rules — these override the default 'only when needed' guidance:\n"
+    + "  - User asks to LIST files, folders, or directories → MUST call list_directory (or equivalent). Never answer from memory.\n"
+    + "  - User asks to READ a file's content → MUST call read_file. Never guess the content.\n"
+    + "  - User asks to SEARCH files → MUST call search_files.\n"
+    + "  - User asks about scheduled jobs (list, what's scheduled) → MUST call list_scheduled_jobs.\n"
+    + "  - User asks to DO something 'in N minutes', 'in N hours', 'at HH:MM', 'later', 'after a delay', or says 'schedule'/'запланируй'/'через N минут'/'через N часов' → MUST call create_scheduled_job. "
+    + "The scheduled job must be CREATED NOW via the tool — do NOT just describe the plan or update task steps without calling it. The tool call IS the action.\n"
+    + "  Violation: replying 'I planned it' or updating task steps without actually calling create_scheduled_job is wrong. Call the tool.",
+    "Runtime context — use these EXACT values in tool arguments (do NOT substitute other values):\n"
+    + `  projectId: "${run.projectId}"\n`
+    + `  chatId: "${run.chatId || ""}"\n`
+    + `  branchId: "${run.branchId || ""}"\n`
+    + `  current time (UTC): ${nowIso}\n`
+    + `  +5 minutes: ${in5min}\n`
+    + `  +1 hour: ${in1h}`,
   ];
 
   const taskInstructions = buildTaskInstructions(run.task);
@@ -352,6 +815,17 @@ function buildMcpToolPlannerInstructions(run, project, tools) {
   if (errorLines.length) {
     parts.push(`Unavailable MCP servers:\n${errorLines.join("\n")}`);
   }
+
+  parts.push(
+    "CRITICAL argument rules for create_scheduled_job:\n"
+    + "  scheduleJson MUST be one of these exact shapes (pick by user intent):\n"
+    + `    once:     {\"type\":\"once\",\"runAt\":\"<ISO-8601 UTC, e.g. ${new Date(Date.now()+5*60000).toISOString()}>\"}\n`
+    + "    interval: {\"type\":\"interval\",\"intervalMs\":<milliseconds, e.g. 300000 for 5min>}\n"
+    + "    cron:     {\"type\":\"cron\",\"cron\":\"<cron expression>\"}\n"
+    + "  targetJson MUST be: {\"type\":\"run\",\"prompt\":\"<what to do>\"}\n"
+    + "  targetJson.type = \"run\" always. NEVER use \"command\", \"script\", \"shell\", \"tool\".\n"
+    + "  projectId MUST be the real UUID from context, never \"default\"."
+  );
 
   parts.push(
     "Return exactly one machine-readable block in this format:\n"
@@ -424,8 +898,8 @@ function buildMcpAuditBlock(toolCall, toolOutcome) {
 }
 
 async function maybeExecuteMcpTool(run, messages, project, apiKey) {
-  const configuredServers = getProjectMcpServers(project);
-  if (!configuredServers.length) {
+  const allServers = getAllMcpServers(project);
+  if (!allServers.length) {
     return null;
   }
 
@@ -443,6 +917,7 @@ async function maybeExecuteMcpTool(run, messages, project, apiKey) {
     };
   }
 
+  console.log("[MCP planner] run.projectId=%s run.chatId=%s run.branchId=%s", run.projectId, run.chatId, run.branchId);
   const plannerReply = await requestOpenAIResponse({
     model: run.model || project.defaultModel || "gpt-4.1-mini",
     apiKey,
@@ -459,6 +934,15 @@ async function maybeExecuteMcpTool(run, messages, project, apiKey) {
       ],
       auditText: "",
     };
+  }
+
+  // Override context fields the model may have hallucinated with real runtime values.
+  if (toolCall.arguments && typeof toolCall.arguments === "object") {
+    if ("projectId" in toolCall.arguments) toolCall.arguments.projectId = run.projectId;
+    if (toolCall.arguments.targetJson && typeof toolCall.arguments.targetJson === "object") {
+      if (!toolCall.arguments.targetJson.chatId) toolCall.arguments.targetJson.chatId = run.chatId || undefined;
+      if (!toolCall.arguments.targetJson.branchId) toolCall.arguments.targetJson.branchId = run.branchId || undefined;
+    }
   }
 
   try {
@@ -858,6 +1342,7 @@ async function requestOpenAIResponse({ model, apiKey, instructions, input, maxOu
 async function generateAssistantReply(run, messages, project) {
   const resolvedProject = project || await apiGet(`/projects/${run.projectId}`);
   const { provider, apiKey } = extractApiSettings(resolvedProject);
+  const executionPlan = resolveExecutionPlan(run, resolvedProject);
 
   if (provider !== "openai") {
     throw new Error(`Unsupported API provider: ${provider}. Only openai is implemented right now.`);
@@ -874,11 +1359,13 @@ async function generateAssistantReply(run, messages, project) {
 
   const mcpExecution = await maybeExecuteMcpTool(run, messages, resolvedProject, apiKey);
   const extraContextBlocks = [
+    ...buildWorkflowContextBlocks(executionPlan),
     ...(mcpExecution?.extraContextBlocks || []),
   ];
 
   const instructions = buildInstructions(run, resolvedProject, {
     extraContextBlocks,
+    executionPlan,
   });
 
   const rawReply = await requestOpenAIResponse({
@@ -892,6 +1379,75 @@ async function generateAssistantReply(run, messages, project) {
   return {
     rawReply,
     mcpAuditText: mcpExecution?.auditText || "",
+    executionPlan,
+  };
+}
+
+async function executeWorkflowSubagent(project, params = {}) {
+  const { provider, apiKey } = extractApiSettings(project);
+  if (provider !== "openai") {
+    throw new Error(`Unsupported API provider for subagent: ${provider}. Only openai is implemented right now.`);
+  }
+  if (!apiKey) {
+    throw new Error("Project API key is not configured.");
+  }
+
+  const prompt = String(params.prompt || "").trim();
+  if (!prompt) {
+    throw new Error("Subagent prompt is required.");
+  }
+
+  const contextJson = params.context && typeof params.context === "object" && !Array.isArray(params.context)
+    ? params.context
+    : {};
+  const taskJson = params.task && typeof params.task === "object" && !Array.isArray(params.task)
+    ? params.task
+    : {};
+  const taskBlock = Object.keys(taskJson).length
+    ? JSON.stringify(taskJson, null, 2)
+    : "{}";
+  const contextBlock = Object.keys(contextJson).length
+    ? JSON.stringify(contextJson, null, 2)
+    : "{}";
+
+  const instructions = [
+    "You are a narrow scoped subagent running inside a parent task workflow.",
+    "Do only the requested micro-task.",
+    "Do not expand scope.",
+    "Return a concise useful result that can be consumed by the parent workflow.",
+    "If the request is unclear, state exactly what is missing.",
+    "No tool calls. No recursive delegation.",
+  ].join("\n");
+
+  const input = [{
+    role: "user",
+    content: [
+      { type: "input_text", text: [
+        `Subagent task: ${prompt}`,
+        "",
+        "Task context JSON:",
+        taskBlock,
+        "",
+        "Workflow state/context JSON:",
+        contextBlock,
+      ].join("\n") },
+    ],
+  }];
+
+  const outputText = await requestOpenAIResponse({
+    model: params.model || project.defaultModel || "gpt-4.1-mini",
+    apiKey,
+    instructions,
+    input,
+    maxOutputTokens: params.maxOutputTokens || 800,
+  });
+
+  return {
+    model: params.model || project.defaultModel || "gpt-4.1-mini",
+    subagentIndex: params.subagentIndex || 1,
+    resultText: outputText,
+    resultSummary: summarizeReply(outputText, 600),
+    maxSubagentsPerRun: params.maxSubagentsPerRun || 3,
   };
 }
 
@@ -1094,6 +1650,45 @@ async function validateAssistantResult(run, project, messages, assistantReply) {
 async function processRun(runId) {
   const run = await apiGet(`/runs/${runId}`);
   const project = await apiGet(`/projects/${run.projectId}`);
+  const executionPlan = resolveExecutionPlan(run, project);
+  const workflowTaskAdapter = createWorkflowTaskAdapter({
+    apiPatch,
+    apiPost,
+  });
+  const workflowRuntime = createWorkflowRuntime({
+    executionPlan,
+    run,
+    project,
+    apiPost,
+    apiPatch,
+    handlers: createWorkflowNodeHandlers(),
+    taskAdapter: workflowTaskAdapter,
+    mcpInvoker: callToolForProject,
+    subagentInvoker: executeWorkflowSubagent,
+  });
+  const executionContext = createWorkerExecutionContext({
+    apiGet,
+    apiPatch,
+    apiPost,
+    applyTaskStepUpdate,
+    buildTaskStateAuditBlock,
+    buildTaskStepAuditBlock,
+    deriveTaskStateHeuristics,
+    executeWorkflowPrelude,
+    executeWorkflowTail,
+    executeWorkflowValidationRoute,
+    extractTaggedBlock,
+    generateAssistantReply,
+    normalizeCurrentStep,
+    normalizeTaskState,
+    parseTaskStateBlock,
+    parseTaskStepUpdateBlock,
+    replyLooksLikePlanOnly,
+    shouldRunValidation,
+    stripTaskStateBlock,
+    summarizeReply,
+    validateAssistantResult,
+  });
   if (run.task && (run.task.stage === "paused" || run.task.status === "paused" || run.task.pauseRequested)) {
     await apiPatch(`/runs/${runId}/status`, {
       status: "paused",
@@ -1105,138 +1700,82 @@ async function processRun(runId) {
 
   await apiPatch(`/runs/${runId}/status`, {
     status: "running",
-    workerPhase: "running",
+    workerPhase: executionPlan.engine === "workflow" ? "workflow_runtime" : "running",
   });
 
-  const messagesResponse = await apiGet(`/messages?branchId=${run.branchId}`);
-  const messages = messagesResponse.items || [];
-  const replyPayload = await generateAssistantReply(run, messages, project);
-  const rawReply = replyPayload.rawReply;
-  const parsedTaskState = parseTaskStateBlock(rawReply);
-  const parsedTaskStepUpdate = parseTaskStepUpdateBlock(rawReply);
-  const rawTaskStateBlock = extractTaggedBlock(rawReply, "TASK_STATE");
-  const rawTaskStepUpdateBlock = extractTaggedBlock(rawReply, "TASK_STEP_UPDATE");
-  const reply = stripTaskStateBlock(rawReply);
-  const taskState = normalizeTaskState(parsedTaskState, reply);
-  if (run.task?.stage === "planning" && taskState.stage !== "blocked" && replyLooksLikePlanOnly(reply)) {
-    taskState.stage = "planning";
-    taskState.expectedAction = "user_confirm_plan";
-    taskState.currentStep = normalizeCurrentStep(
-      taskState.currentStep,
-      "Review the proposed plan and confirm before execution."
-    );
+  // If the workflow has no planning node but the task is still in planning stage,
+  // advance it to execution immediately so the model doesn't wait for confirmation.
+  const hasPlanNode = executionPlan.engine === "workflow"
+    ? (executionPlan.workflowGraph?.nodes || []).some((n) => String(n.stage || "").trim() === "planning")
+    : true;
+  if (!hasPlanNode && run.task?.stage === "planning") {
+    await apiPatch(`/tasks/${run.task.id}`, {
+      stage: "execution",
+      status: "active",
+      expectedAction: "agent_execute",
+      currentStep: "Execute the task directly.",
+    }).catch(() => {});
+    run.task.stage = "execution";
+    run.task.expectedAction = "agent_execute";
   }
-  const taskAuditSource = parsedTaskState ? "model" : "fallback";
-  const taskStateAuditText = rawTaskStateBlock || buildTaskStateAuditBlock(taskState);
-  const taskStepAuditText = [
-    rawTaskStepUpdateBlock || buildTaskStepAuditBlock(parsedTaskStepUpdate),
-    replyPayload.mcpAuditText || "",
-  ]
-    .filter(Boolean)
-    .join("\n\n")
-    .slice(0, 4000);
-  const validationNeeded = !!run.taskId && shouldRunValidation(taskState, reply);
 
-  await apiPatch(`/runs/${run.id}/status`, {
-    status: "running",
-    workerPhase: "saving_audit",
+  if (workflowRuntime.isEnabled()) {
+    await workflowRuntime.begin({
+      initialTaskStage: run.task?.stage || "execution",
+      initialExpectedAction: run.task?.expectedAction || "",
+    });
+  }
+
+  const replyLifecycle = await executeReplyLifecycle({
+    run,
+    project,
+    executionPlan,
+    workflowRuntime,
+    context: executionContext,
   });
-  await apiPatch(`/runs/${run.id}/audit`, {
+
+  if (replyLifecycle?.paused) {
+    return;
+  }
+
+  const {
+    messages,
+    parsedTaskStepUpdate,
+    preludeRouteOutcome,
+    reply,
+    taskAuditSource,
+    taskState,
     taskStateAuditText,
     taskStepAuditText,
-    taskAuditSource,
-  });
-
-  if (run.taskId) {
-    const latestTask = await apiGet(`/tasks/${run.taskId}`);
-    if (latestTask && (latestTask.stage === "paused" || latestTask.status === "paused" || latestTask.pauseRequested)) {
-      await apiPatch(`/runs/${run.id}/status`, {
-        status: "paused",
-        workerPhase: "paused",
-        errorText: "Run paused after model response. Resume task to continue from saved context.",
-      });
-      return;
-    }
-  }
-
-  await apiPatch(`/runs/${run.id}/status`, {
-    status: "running",
-    workerPhase: "posting_message",
-  });
-  await apiPost("/messages", {
-    branchId: run.branchId,
-    runId: run.id,
-    role: "assistant",
-    kind: "message",
-    contentText: reply
-  });
+    validationNeeded,
+    workflowPromptNodeKey,
+  } = replyLifecycle;
 
   let validationOutcome = null;
+  let workflowTailOutcome = null;
+  let validationRouteOutcome = null;
   if (validationNeeded) {
-    let latestTaskBeforeValidation = await apiGet(`/tasks/${run.taskId}`);
-    const planningStepBeforeValidation = Array.isArray(latestTaskBeforeValidation?.steps)
-      ? latestTaskBeforeValidation.steps.find((step) => step.stage === "planning")
-      : null;
-
-    if (latestTaskBeforeValidation?.stage === "planning") {
-      if (planningStepBeforeValidation?.id && planningStepBeforeValidation.status !== "done") {
-        await apiPatch(`/task-steps/${planningStepBeforeValidation.id}`, {
-          status: "done",
-          outputText: "Planning completed automatically because the agent proceeded to execution and produced a concrete result.",
-        });
-      }
-
-      await apiPatch(`/tasks/${run.taskId}`, {
-        stage: "execution",
-        status: "active",
-        currentStep: "Execution result produced. Preparing validation.",
-        expectedAction: "agent_execute",
-        resultSummary: summarizeReply(reply),
-      });
-
-      latestTaskBeforeValidation = await apiGet(`/tasks/${run.taskId}`);
-    }
-
-    const executionStepBeforeValidation = Array.isArray(latestTaskBeforeValidation?.steps)
-      ? latestTaskBeforeValidation.steps.find((step) => step.stage === "execution")
-      : null;
-
-    if (executionStepBeforeValidation?.id && executionStepBeforeValidation.status !== "done") {
-      await apiPatch(`/task-steps/${executionStepBeforeValidation.id}`, {
-        status: "done",
-        outputText: summarizeReply(reply, 2000) || "Execution result produced and sent for validation.",
-      });
-    }
-
-    await apiPatch(`/tasks/${run.taskId}`, {
-      stage: "validation",
-      status: "active",
-      currentStep: "Validate the produced result against the task requirements and project constraints.",
-      expectedAction: "agent_validate",
-      resultSummary: summarizeReply(reply),
+    await prepareTaskForValidation({
+      run,
+      reply,
+      context: executionContext,
     });
 
-    await apiPatch(`/runs/${run.id}/status`, {
-      status: "running",
-      workerPhase: "validating_result",
+    const workflowRunResult = await executeWorkflowRun({
+      workflowRuntime,
+      run,
+      executionPlan,
+      taskState,
+      reply,
+      validationNeeded,
+      project,
+      messages,
+      preludeRouteOutcome,
+      context: executionContext,
     });
-    validationOutcome = await validateAssistantResult(run, project, messages, reply);
-
-    await apiPatch(`/runs/${run.id}/status`, {
-      status: "running",
-      workerPhase: "posting_validation",
-    });
-    await apiPost("/messages", {
-      branchId: run.branchId,
-      runId: run.id,
-      role: "assistant",
-      kind: "validation",
-      contentText: validationOutcome.validationMessage || (
-        validationOutcome.validationResult.verdict === "pass"
-          ? "Validation passed."
-          : "Validation failed."
-      )
-    });
+    validationOutcome = workflowRunResult.validationOutcome;
+    validationRouteOutcome = workflowRunResult.validationRouteOutcome;
+    workflowTailOutcome = workflowRunResult.workflowTailOutcome;
 
     await apiPatch(`/runs/${run.id}/audit`, {
       taskStateAuditText,
@@ -1245,66 +1784,42 @@ async function processRun(runId) {
     });
   }
 
-  if (run.taskId) {
-    await apiPatch(`/runs/${run.id}/status`, {
-      status: "running",
-      workerPhase: "updating_task",
-    });
-    await applyTaskStepUpdate(run.task, parsedTaskStepUpdate, reply);
-    if (validationOutcome) {
-      const latestTask = await apiGet(`/tasks/${run.taskId}`);
-      const validationStep = Array.isArray(latestTask?.steps)
-        ? latestTask.steps.find((step) => step.stage === "validation")
-        : null;
+  const taskSyncResult = await syncTaskAfterRun({
+    run,
+    runId,
+    reply,
+    taskState,
+    validationOutcome,
+    workflowTailOutcome,
+    parsedTaskStepUpdate,
+    context: executionContext,
+  });
 
-      if (validationStep?.id) {
-        await apiPatch(`/task-steps/${validationStep.id}`, {
-          status: validationOutcome.validationResult.verdict === "pass"
-            ? "done"
-            : validationOutcome.validationResult.nextStage === "blocked"
-              ? "blocked"
-              : "failed",
-          outputText: summarizeReply(
-            validationOutcome.validationMessage || validationOutcome.validationResult.summary,
-            2000
-          ),
-        });
-      }
+  const finalTaskStage = taskSyncResult.finalTaskStage;
+  const finishPathResult = await executeDoneFinishPath({
+    workflowRuntime,
+    executionPlan,
+    run,
+    finalTaskStage,
+    validationOutcome,
+    validationNeeded,
+    validationRouteOutcome,
+    workflowPromptNodeKey,
+    summarizeReply,
+    reply,
+  });
+  const finishNode = finishPathResult.finishNode;
 
-      await apiPatch(`/tasks/${run.taskId}`, {
-        stage: validationOutcome.validationResult.verdict === "pass"
-          ? "done"
-          : validationOutcome.validationResult.nextStage,
-        status: validationOutcome.validationResult.verdict === "pass"
-          ? "done"
-          : validationOutcome.validationResult.nextStage === "blocked"
-            ? "blocked"
-            : "active",
-        currentStep: validationOutcome.validationResult.currentStep,
-        expectedAction: validationOutcome.validationResult.expectedAction,
-        resultSummary: summarizeReply(
-          `${validationOutcome.validationResult.verdict === "pass" ? "Validation passed" : "Validation failed"}: ${validationOutcome.validationResult.summary}`,
-          1200
-        ),
-      });
-    } else {
-      await apiPatch(`/tasks/${run.taskId}`, {
-        stage: taskState.stage,
-        status: taskState.stage === "done"
-          ? "done"
-          : taskState.stage === "blocked"
-            ? "blocked"
-            : "active",
-        currentStep: taskState.currentStep || deriveTaskStateHeuristics(reply).currentStep,
-        expectedAction: taskState.expectedAction || deriveTaskStateHeuristics(reply).expectedAction,
-        resultSummary: summarizeReply(reply),
-      });
-    }
-  }
-
-  await apiPatch(`/runs/${runId}/status`, {
-    status: "completed",
-    workerPhase: "completed",
+  await finalizeRunLifecycle({
+    runId,
+    run,
+    workflowRuntime,
+    finishNode,
+    workflowTailOutcome,
+    finalTaskStage,
+    validationOutcome,
+    reply,
+    context: executionContext,
   });
 }
 
@@ -1342,6 +1857,54 @@ async function loop() {
 setInterval(() => {
   console.log("worker heartbeat");
 }, intervalMs);
+
+async function tickScheduledJobs() {
+  try {
+    const response = await apiGet("/scheduled-jobs/due");
+    const jobs = response?.items || [];
+    for (const job of jobs) {
+      try {
+        console.log(`[scheduler] firing job ${job.id} "${job.name}"`);
+        const target = job.targetJson || {};
+        if (target.type !== "run") {
+          console.warn(`[scheduler] job ${job.id} has unsupported targetJson.type: ${target.type}`);
+          continue;
+        }
+        const chatId = job.chatId || target.chatId;
+        const branchId = job.branchId || target.branchId;
+        if (!chatId || !branchId) {
+          throw new Error(`Job missing chatId/branchId — re-create it and include the current chat/branch IDs in targetJson.`);
+        }
+        await apiPost("/messages", {
+          branchId,
+          role: "user",
+          contentText: target.prompt || "",
+        });
+        console.log(`[scheduler] created user message in branch ${branchId}`);
+        const run = await apiPost("/runs", {
+          projectId: job.projectId,
+          chatId,
+          branchId,
+          prompt: target.prompt || "",
+          ...(target.taskId ? { taskId: target.taskId } : {}),
+        });
+        await apiPatch(`/scheduled-jobs/${job.id}/fired`, {
+          lastRunId: run.id,
+        });
+      } catch (jobError) {
+        console.error(`[scheduler] job ${job.id} "${job.name}" failed:`, jobError.message, jobError.stack?.split('\n')[1] || '');
+        await apiPatch(`/scheduled-jobs/${job.id}/failed`, {
+          errorText: jobError.message,
+        }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.error("[scheduler] tick error:", err.message);
+  }
+}
+
+setInterval(tickScheduledJobs, 30_000);
+tickScheduledJobs();
 
 loop().catch((error) => {
   console.error("worker fatal error", error);

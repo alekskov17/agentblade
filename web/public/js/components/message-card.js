@@ -5,7 +5,7 @@ export function renderMessageCard(message) {
     <div class="message ${escapeHtml(message.role)} ${escapeHtml(message.kind || "message")}" data-message-id="${message.id}">
       <div class="message-body">${escapeHtml(message.contentText)}</div>
       <div class="message-footer">
-        <div class="message-meta">kind: ${escapeHtml(message.kind || "message")} | run: ${message.runId || "manual"}</div>
+        <div class="message-meta">${message.createdAt ? new Date(message.createdAt).toLocaleString() : ""} | kind: ${escapeHtml(message.kind || "message")} | run: ${message.runId || "manual"}</div>
         <div class="message-actions">
           <button class="icon-btn" data-message-open="${message.id}" title="Open message">⌘</button>
           <button class="icon-btn" data-message-fork="${message.id}" title="Create new chat from message">＋</button>

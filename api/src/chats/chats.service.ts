@@ -32,6 +32,12 @@ export class ChatsService {
     });
   }
 
+  async remove(id: string) {
+    await this.getOrThrow(id);
+    await this.prisma.chat.delete({ where: { id } });
+    return { deleted: true, id };
+  }
+
   async getOrThrow(id: string) {
     const chat = await this.prisma.chat.findUnique({
       where: { id },

@@ -8,29 +8,34 @@ datasource db {
 }
 
 model Project {
-  id                         String         @id @default(uuid())
-  name                       String
-  slug                       String         @unique
-  description                String         @default("")
-  userProfileId              String?
-  defaultModel               String
-  defaultTemperature         Decimal        @db.Decimal(4, 2)
-  defaultMaxTokens           Int
-  defaultSystemPrompt        String         @default("")
-  defaultContextStrategy     String
-  defaultRecentMessagesLimit Int            @default(12)
-  enableContextCompression   Boolean        @default(false)
-  uncompressedMessagesCount  Int            @default(4)
-  policyMode                 String
-  status                     String         @default("active")
-  createdAt                  DateTime       @default(now())
-  updatedAt                  DateTime       @updatedAt
-  workspace                  Workspace?
-  projectMemory              ProjectMemory?
-  userProfile                UserProfile?   @relation(fields: [userProfileId], references: [id], onDelete: SetNull)
-  chats                      Chat[]
+  id                             String                   @id @default(uuid())
+  name                           String
+  slug                           String                   @unique
+  description                    String                   @default("")
+  userProfileId                  String?
+  activeTaskWorkflowDefinitionId String?
+  defaultModel                   String
+  defaultTemperature             Decimal                  @db.Decimal(4, 2)
+  defaultMaxTokens               Int
+  defaultSystemPrompt            String                   @default("")
+  defaultContextStrategy         String
+  defaultRecentMessagesLimit     Int                      @default(12)
+  enableContextCompression       Boolean                  @default(false)
+  uncompressedMessagesCount      Int                      @default(4)
+  policyMode                     String
+  status                         String                   @default("active")
+  createdAt                      DateTime                 @default(now())
+  updatedAt                      DateTime                 @updatedAt
+  workspace                      Workspace?
+  projectMemory                  ProjectMemory?
+  userProfile                    UserProfile?             @relation(fields: [userProfileId], references: [id], onDelete: SetNull)
+  activeTaskWorkflowDefinition   TaskWorkflowDefinition?  @relation("ProjectActiveTaskWorkflow", fields: [activeTaskWorkflowDefinitionId], references: [id], onDelete: SetNull)
+  taskWorkflowDefinitions        TaskWorkflowDefinition[] @relation("ProjectTaskWorkflowDefinitions")
+  chats                          Chat[]
+  scheduledJobs                  ScheduledJob[]
 
   @@index([userProfileId])
+  @@index([activeTaskWorkflowDefinitionId])
   @@map("projects")
 }
 
@@ -49,18 +54,36 @@ model UserProfile {
   @@map("user_profiles")
 }
 
+model McpAdapter {
+  id           String   @id @default(uuid())
+  name         String   @unique
+  kind         String
+  status       String   @default("draft")
+  baseUrl      String   @default("")
+  schemaUrl    String   @default("")
+  authType     String   @default("none")
+  headersJson  Json
+  settingsJson Json
+  readOnly     Boolean  @default(true)
+  notes        String   @default("")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("mcp_adapters")
+}
+
 model Workspace {
-  id               String   @id @default(uuid())
-  projectId        String   @unique
+  id               String    @id @default(uuid())
+  projectId        String    @unique
   storageDriver    String
   rootPath         String?
   dockerVolumeName String?
   runtimeProfile   String
-  status           String   @default("ready")
+  status           String    @default("ready")
   lastUsedAt       DateTime?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
-  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  project          Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@map("workspaces")
 }
@@ -90,6 +113,7 @@ model Chat {
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   branches  Branch[]
   runs      Run[]
+  scheduledJobs ScheduledJob[]
 
   @@index([projectId, updatedAt])
   @@map("chats")
@@ -120,6 +144,7 @@ model Branch {
   messages                     Message[]
   runs                         Run[]
   tasks                        Task[]
+  scheduledJobs                ScheduledJob[]
 
   @@index([chatId, updatedAt])
   @@index([parentBranchId])
@@ -127,29 +152,31 @@ model Branch {
 }
 
 model Task {
-  id             String     @id @default(uuid())
-  projectId      String
-  chatId         String
-  branchId       String
-  title          String
-  goal           String     @default("")
-  status         String     @default("active")
-  stage          String     @default("planning")
-  currentStep    String     @default("")
-  expectedAction String     @default("")
-  resultSummary  String     @default("")
-  pauseRequested Boolean    @default(false)
-  pausedFromStage String?
-  pausedFromStatus String?
-  pausedFromCurrentStep String?
+  id                       String                  @id @default(uuid())
+  projectId                String
+  chatId                   String
+  branchId                 String
+  title                    String
+  goal                     String                  @default("")
+  status                   String                  @default("active")
+  stage                    String                  @default("planning")
+  currentStep              String                  @default("")
+  expectedAction           String                  @default("")
+  resultSummary            String                  @default("")
+  pauseRequested           Boolean                 @default(false)
+  pausedFromStage          String?
+  pausedFromStatus         String?
+  pausedFromCurrentStep    String?
   pausedFromExpectedAction String?
-  pausedAt       DateTime?
-  resumedAt      DateTime?
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
-  branch         Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  runs           Run[]
-  steps          TaskStep[]
+  pausedAt                 DateTime?
+  resumedAt                DateTime?
+  createdAt                DateTime                @default(now())
+  updatedAt                DateTime                @updatedAt
+  branch                   Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  runs                     Run[]
+  steps                    TaskStep[]
+  workflowExecutions       TaskWorkflowExecution[]
+  scheduledJobs            ScheduledJob[]
 
   @@index([branchId, updatedAt])
   @@index([projectId, updatedAt])
@@ -199,39 +226,169 @@ model Message {
 }
 
 model Run {
-  id                    String    @id @default(uuid())
-  projectId             String
-  chatId                String
-  branchId              String
-  taskId                String?
-  status                String
-  workerPhase           String    @default("queued")
-  runMode               String
-  model                 String
-  temperature           Decimal?  @db.Decimal(4, 2)
-  maxTokens             Int?
-  systemPromptSnapshot  String    @default("")
+  id                      String                  @id @default(uuid())
+  projectId               String
+  chatId                  String
+  branchId                String
+  taskId                  String?
+  status                  String
+  workerPhase             String                  @default("queued")
+  runMode                 String
+  model                   String
+  temperature             Decimal?                @db.Decimal(4, 2)
+  maxTokens               Int?
+  systemPromptSnapshot    String                  @default("")
   contextStrategySnapshot String
-  policyModeSnapshot    String
-  summaryUsed           String    @default("")
-  workingMemoryBlockUsed String   @default("")
-  projectMemoryBlockUsed String   @default("")
-  taskStateAuditText     String   @default("")
-  taskStepAuditText      String   @default("")
-  taskAuditSource        String   @default("")
-  startedAt             DateTime?
-  completedAt           DateTime?
-  errorText             String?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-  chat                  Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  branch                Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  task                  Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
-  messages              Message[]
+  policyModeSnapshot      String
+  summaryUsed             String                  @default("")
+  workingMemoryBlockUsed  String                  @default("")
+  projectMemoryBlockUsed  String                  @default("")
+  taskStateAuditText      String                  @default("")
+  taskStepAuditText       String                  @default("")
+  taskAuditSource         String                  @default("")
+  startedAt               DateTime?
+  completedAt             DateTime?
+  errorText               String?
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+  chat                    Chat                    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  branch                  Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  task                    Task?                   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  messages                Message[]
+  workflowExecutions      TaskWorkflowExecution[]
+  triggeredBySchedules    ScheduledJob[]          @relation("ScheduledJobLastRun")
 
   @@index([branchId, createdAt])
   @@index([projectId, createdAt])
   @@index([taskId])
   @@index([status])
   @@map("runs")
+}
+
+model ScheduledJob {
+  id            String   @id @default(uuid())
+  projectId     String
+  chatId        String?
+  branchId      String?
+  taskId        String?
+  name          String
+  description   String   @default("")
+  status        String   @default("active")
+  kind          String
+  scheduleJson  Json
+  targetJson    Json
+  timezone      String   @default("UTC")
+  nextRunAt     DateTime?
+  lastRunAt     DateTime?
+  lastRunId     String?
+  lastErrorText String?
+  failureCount  Int      @default(0)
+  maxFailures   Int      @default(3)
+  lockedAt      DateTime?
+  lockToken     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  chat          Chat?    @relation(fields: [chatId], references: [id], onDelete: SetNull)
+  branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  task          Task?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  lastRun       Run?     @relation("ScheduledJobLastRun", fields: [lastRunId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextRunAt])
+  @@index([projectId, status])
+  @@index([branchId, status])
+  @@map("scheduled_jobs")
+}
+
+model TaskWorkflowDefinition {
+  id                String                  @id @default(uuid())
+  projectId         String
+  name              String
+  slug              String
+  description       String                  @default("")
+  status            String                  @default("draft")
+  currentVersionNo  Int                     @default(1)
+  activeVersionId   String?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  project           Project                 @relation("ProjectTaskWorkflowDefinitions", fields: [projectId], references: [id], onDelete: Cascade)
+  activeVersion     TaskWorkflowVersion?    @relation("TaskWorkflowDefinitionActiveVersion", fields: [activeVersionId], references: [id], onDelete: SetNull)
+  versions          TaskWorkflowVersion[]   @relation("TaskWorkflowDefinitionVersions")
+  executions        TaskWorkflowExecution[]
+  activeForProjects Project[]               @relation("ProjectActiveTaskWorkflow")
+
+  @@unique([projectId, slug])
+  @@index([projectId, status])
+  @@index([activeVersionId])
+  @@map("task_workflow_definitions")
+}
+
+model TaskWorkflowVersion {
+  id                   String                   @id @default(uuid())
+  definitionId         String
+  versionNo            Int
+  status               String                   @default("draft")
+  graphJson            Json
+  topLevelStateMapJson Json
+  publishedAt          DateTime?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+  definition           TaskWorkflowDefinition   @relation("TaskWorkflowDefinitionVersions", fields: [definitionId], references: [id], onDelete: Cascade)
+  activeForDefinitions TaskWorkflowDefinition[] @relation("TaskWorkflowDefinitionActiveVersion")
+  executions           TaskWorkflowExecution[]
+
+  @@unique([definitionId, versionNo])
+  @@index([definitionId, status])
+  @@map("task_workflow_versions")
+}
+
+model TaskWorkflowExecution {
+  id                   String                      @id @default(uuid())
+  workflowDefinitionId String
+  workflowVersionId    String
+  taskId               String?
+  runId                String?
+  status               String                      @default("created")
+  currentNodeKey       String?
+  waitingReason        String?
+  stateJson            Json
+  resultJson           Json
+  errorText            String?
+  startedAt            DateTime?
+  completedAt          DateTime?
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+  workflowDefinition   TaskWorkflowDefinition      @relation(fields: [workflowDefinitionId], references: [id], onDelete: Cascade)
+  workflowVersion      TaskWorkflowVersion         @relation(fields: [workflowVersionId], references: [id], onDelete: Cascade)
+  task                 Task?                       @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  run                  Run?                        @relation(fields: [runId], references: [id], onDelete: SetNull)
+  nodeExecutions       TaskWorkflowNodeExecution[]
+
+  @@index([workflowDefinitionId, createdAt])
+  @@index([workflowVersionId, createdAt])
+  @@index([taskId, createdAt])
+  @@index([runId, createdAt])
+  @@index([status])
+  @@map("task_workflow_executions")
+}
+
+model TaskWorkflowNodeExecution {
+  id                  String                @id @default(uuid())
+  workflowExecutionId String
+  nodeKey             String
+  nodeType            String
+  status              String                @default("created")
+  inputJson           Json
+  outputJson          Json
+  selectedEdgeKey     String?
+  errorText           String?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  workflowExecution   TaskWorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
+
+  @@index([workflowExecutionId, createdAt])
+  @@index([nodeKey, status])
+  @@map("task_workflow_node_executions")
 }

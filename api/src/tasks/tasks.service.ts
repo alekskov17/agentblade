@@ -9,14 +9,17 @@ import { UpdateTaskDto } from '../common/dto/update-task.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
 
+const ALL_STAGES = ['planning', 'execution', 'validation', 'done', 'blocked', 'failed', 'paused'];
+
+// All transitions are allowed — the workflow graph drives sequencing, not the API.
 const ALLOWED_STAGE_TRANSITIONS: Record<string, string[]> = {
-  planning: ['execution', 'blocked', 'failed', 'paused'],
-  execution: ['validation', 'blocked', 'failed', 'paused'],
-  validation: ['execution', 'done', 'blocked', 'failed', 'paused'],
-  done: [],
-  blocked: ['planning', 'execution', 'validation', 'failed', 'paused'],
-  failed: ['planning', 'execution', 'blocked', 'paused'],
-  paused: ['planning', 'execution', 'validation', 'blocked', 'failed'],
+  planning: ALL_STAGES.filter((s) => s !== 'planning'),
+  execution: ALL_STAGES.filter((s) => s !== 'execution'),
+  validation: ALL_STAGES.filter((s) => s !== 'validation'),
+  done: ALL_STAGES.filter((s) => s !== 'done'),
+  blocked: ALL_STAGES.filter((s) => s !== 'blocked'),
+  failed: ALL_STAGES.filter((s) => s !== 'failed'),
+  paused: ALL_STAGES.filter((s) => s !== 'paused'),
 };
 
 @Injectable()
@@ -343,55 +346,14 @@ export class TasksService {
     nextStatus?: string,
     nextExpectedAction?: string,
   ) {
-    const planningStep = task.steps.find((step: any) => step.stage === 'planning');
-    const executionStep = task.steps.find((step: any) => step.stage === 'execution');
-    const validationStep = task.steps.find((step: any) => step.stage === 'validation');
-
-    if (nextStage === 'execution' && task.stage === 'planning') {
-      const waitingForApproval = task.expectedAction === 'user_confirm_plan'
-        || nextExpectedAction === 'agent_execute';
-
-      if (!waitingForApproval) {
-        throw new BadRequestException('Execution cannot start before the plan is explicitly approved.');
-      }
-    }
-
-    if (nextStage === 'validation') {
-      if (!['execution', 'blocked', 'paused'].includes(task.stage)) {
-        throw new BadRequestException('Validation can start only after execution.');
-      }
-
-      if (planningStep && planningStep.status !== 'done') {
-        throw new BadRequestException('Validation cannot start before planning is completed.');
-      }
-    }
-
-    if (nextStage === 'done') {
-      if (task.stage !== 'validation') {
-        throw new BadRequestException('Task cannot be completed before validation.');
-      }
-
-      if (!validationStep || validationStep.status !== 'done') {
-        throw new BadRequestException('Task cannot be completed until the validation step is done.');
-      }
-    }
-
-    if (nextStage === 'execution' && ['validation', 'blocked', 'paused'].includes(task.stage)) {
-      if (planningStep && planningStep.status !== 'done') {
-        throw new BadRequestException('Execution cannot continue until planning is completed.');
-      }
-    }
-
+    // Stage sequencing is driven by the project workflow graph, not hardcoded rules.
+    // Only enforce basic status/stage consistency here.
     if (nextStatus === 'done' && nextStage !== 'done') {
       throw new BadRequestException('Only tasks in done stage can have done status.');
     }
 
     if (nextStatus === 'blocked' && nextStage !== 'blocked') {
       throw new BadRequestException('Only tasks in blocked stage can have blocked status.');
-    }
-
-    if (executionStep && nextStage === 'validation' && executionStep.status === 'pending') {
-      throw new BadRequestException('Validation cannot start before execution has started.');
     }
   }
 }

@@ -52,6 +52,12 @@ export class BranchesService {
     return branch;
   }
 
+  async remove(id: string) {
+    await this.getOrThrow(id);
+    await this.prisma.branch.delete({ where: { id } });
+    return { deleted: true, id };
+  }
+
   async update(id: string, input: UpdateBranchDto) {
     await this.getOrThrow(id);
 

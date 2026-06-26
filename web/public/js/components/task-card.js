@@ -33,13 +33,13 @@ export function renderTaskCard(task, options) {
       <div class="hint" style="margin-top: 8px;">step: ${escapeHtml(task.currentStep || "n/a")}</div>
       <div class="hint" style="margin-top: 4px;">expected: ${escapeHtml(task.expectedAction || "n/a")}</div>
       <div class="row" style="margin-top: 8px;">
-        <button class="btn secondary" data-current-task-open="${task.id}">Open Task</button>
-        ${needsPlanConfirmation ? '<button class="btn" data-task-confirm="' + task.id + '">Confirm Plan</button>' : ''}
-        <button class="btn secondary" data-task-pause="${task.id}">Pause</button>
-        <button class="btn secondary" data-task-resume="${task.id}">Resume</button>
-        ${canMarkDone ? '<button class="btn secondary" data-task-status="done">Done</button>' : ''}
-        ${canMarkBlocked ? '<button class="btn secondary" data-task-status="blocked">Blocked</button>' : ''}
-        ${canReturnToExecution ? '<button class="btn secondary" data-task-status="execution">Back To Execution</button>' : ''}
+        <button class="btn small secondary" data-current-task-open="${task.id}">Open Task</button>
+        ${needsPlanConfirmation ? '<button class="btn small" data-task-confirm="' + task.id + '">Confirm Plan</button>' : ''}
+        <button class="btn small secondary" data-task-pause="${task.id}">Pause</button>
+        <button class="btn small secondary" data-task-resume="${task.id}">Resume</button>
+        ${canMarkDone ? '<button class="btn small secondary" data-task-status="done">Done</button>' : ''}
+        ${canMarkBlocked ? '<button class="btn small secondary" data-task-status="blocked">Blocked</button>' : ''}
+        ${canReturnToExecution ? '<button class="btn small secondary" data-task-status="execution">Back To Execution</button>' : ''}
       </div>
     </div>
     ${stepsMarkup}

@@ -6,6 +6,9 @@ export type ProjectMcpServerConfig = {
   enabled: boolean;
   allowWriteTools: boolean;
   timeoutMs: number;
+  sourceType?: 'manual' | 'adapter' | 'system';
+  sourceAdapterId?: string;
+  sourceAdapterName?: string;
   command?: string;
   args?: string[];
   cwd?: string;
@@ -109,6 +112,15 @@ export function normalizeProjectMcpServers(input: unknown): ProjectMcpServerConf
       enabled,
       allowWriteTools,
       timeoutMs,
+      ...(rawItem.sourceType === 'adapter' || rawItem.sourceType === 'manual'
+        ? { sourceType: rawItem.sourceType }
+        : {}),
+      ...(typeof rawItem.sourceAdapterId === 'string' && rawItem.sourceAdapterId.trim()
+        ? { sourceAdapterId: rawItem.sourceAdapterId.trim() }
+        : {}),
+      ...(typeof rawItem.sourceAdapterName === 'string' && rawItem.sourceAdapterName.trim()
+        ? { sourceAdapterName: rawItem.sourceAdapterName.trim() }
+        : {}),
       ...(command ? { command } : {}),
       ...(args ? { args } : {}),
       ...(cwd ? { cwd } : {}),

@@ -23,6 +23,7 @@ const ctx = {
 ctx.renderer = createRenderer(ctx);
 ctx.actions = createActions(ctx);
 ctx.bootstrap = async () => {
+  await ctx.actions.loadMcpAdapters();
   await ctx.actions.loadUserProfiles();
   await ctx.actions.loadProjects();
   await ctx.actions.refreshProjectScope();

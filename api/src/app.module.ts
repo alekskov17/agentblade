@@ -9,7 +9,10 @@ import { MessagesModule } from './messages/messages.module';
 import { RunsModule } from './runs/runs.module';
 import { UserProfilesModule } from './user-profiles/user-profiles.module';
 import { TasksModule } from './tasks/tasks.module';
+import { TaskWorkflowsModule } from './task-workflows/task-workflows.module';
 import { McpModule } from './mcp/mcp.module';
+import { McpAdaptersModule } from './mcp-adapters/mcp-adapters.module';
+import { ScheduledJobsModule } from './scheduled-jobs/scheduled-jobs.module';
 
 @Module({
   imports: [
@@ -23,7 +26,10 @@ import { McpModule } from './mcp/mcp.module';
     RunsModule,
     UserProfilesModule,
     TasksModule,
+    TaskWorkflowsModule,
     McpModule,
+    McpAdaptersModule,
+    ScheduledJobsModule,
   ],
 })
 export class AppModule {}

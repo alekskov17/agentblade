@@ -25,7 +25,18 @@ services:
       dockerfile: Dockerfile
     container_name: agent-api
     working_dir: /app
-    command: sh -c "npm install && npm run prisma:generate && npm run prisma:push && npm run build && npm run start"
+    command: >
+      sh -c "
+      npm install &&
+      npm run prisma:generate &&
+      until node -e \"const net=require('net');const s=net.createConnection({host:'postgres',port:5432},()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1000);\"; do
+        echo 'waiting for postgres';
+        sleep 1;
+      done &&
+      npm run prisma:push &&
+      npm run build &&
+      npm run start
+      "
     ports:
       - "${API_PORT:-4000}:4000"
     volumes:
@@ -39,9 +50,12 @@ services:
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/workspaces}
       RUN_QUEUE_NAME: agent:runs:queue
     depends_on:
-      - postgres
-      - redis
-      - sandbox-runner
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      sandbox-runner:
+        condition: service_started
     networks:
       - agent_net
 
@@ -61,10 +75,14 @@ services:
       SANDBOX_BASE_URL: http://sandbox-runner:${SANDBOX_PORT:-4010}
       API_BASE_URL: http://api:4000/api
       RUN_QUEUE_NAME: agent:runs:queue
+      TASK_WORKFLOW_ENGINE_ENABLED: "true"
     depends_on:
-      - postgres
-      - redis
-      - sandbox-runner
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      sandbox-runner:
+        condition: service_started
     networks:
       - agent_net
 
@@ -97,6 +115,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agent}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agent} -d ${POSTGRES_DB:-agent_platform}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     networks:
       - agent_net
 
@@ -105,6 +128,18 @@ services:
     container_name: agent-redis
     ports:
       - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - agent_net
+
+  portainer:
+    image: portainer/portainer-ce:lts
+    container_name: agent-portainer
+    command: -H unix:///var/run/docker.sock
+    ports:
+      - "${PORTAINER_HTTPS_PORT:-9443}:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
     networks:
       - agent_net
 
@@ -118,3 +153,4 @@ volumes:
   web_node_modules:
   api_node_modules:
   worker_node_modules:
+  portainer_data:
