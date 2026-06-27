@@ -147,6 +147,10 @@ export class McpAdapterRuntimeService {
       this.registerPortainerTools(server, adapter);
     }
 
+    if (adapter.kind === 'tavily') {
+      this.registerTavilyTools(server, adapter);
+    }
+
     return server;
   }
 
@@ -538,6 +542,64 @@ export class McpAdapterRuntimeService {
         ...response,
         body: filtered,
       });
+    });
+  }
+
+  private registerTavilyTools(server: McpServer, adapter: McpAdapter) {
+    const headers = this.normalizeHeaderMap(adapter.headersJson);
+    const apiKey = String(
+      headers['Authorization']?.replace(/^Bearer\s+/i, '') ||
+      headers['authorization']?.replace(/^Bearer\s+/i, '') ||
+      this.normalizeObjectMap(adapter.settingsJson).apiKey ||
+      '',
+    ).trim();
+
+    const tavilyPost = async (path: string, body: Record<string, unknown>) => {
+      const result = await this.executeHttpRequest(adapter, {
+        method: 'POST',
+        path,
+        bodyJson: apiKey ? { ...body, api_key: apiKey } : body,
+        expectJson: true,
+      });
+      return this.asToolResult(result);
+    };
+
+    server.registerTool('web_search', {
+      title: 'Web Search',
+      description:
+        'Searches the internet via Tavily and returns relevant results with titles, URLs, and content snippets. '
+        + 'Use this whenever the user asks about current events, recent data, external information, or anything that requires up-to-date knowledge from the web.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        query: z.string().describe('The search query'),
+        search_depth: z.enum(['basic', 'advanced']).optional().describe('basic (faster) or advanced (deeper, more results). Default: basic.'),
+        max_results: z.number().int().min(1).max(20).optional().describe('Number of results to return. Default: 5.'),
+        include_answer: z.boolean().optional().describe('Include a short AI-generated answer summary. Default: true.'),
+        include_domains: z.array(z.string()).optional().describe('Restrict results to these domains.'),
+        exclude_domains: z.array(z.string()).optional().describe('Exclude results from these domains.'),
+      },
+    }, async ({ query, search_depth, max_results, include_answer, include_domains, exclude_domains }) => {
+      return tavilyPost('/search', {
+        query,
+        search_depth: search_depth ?? 'basic',
+        max_results: max_results ?? 5,
+        include_answer: include_answer ?? true,
+        ...(include_domains?.length ? { include_domains } : {}),
+        ...(exclude_domains?.length ? { exclude_domains } : {}),
+      });
+    });
+
+    server.registerTool('web_extract', {
+      title: 'Extract Web Page Content',
+      description:
+        'Extracts the full text content of one or more URLs using Tavily. '
+        + 'Use this to read the content of a specific webpage when you have the URL.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        urls: z.array(z.string()).min(1).max(10).describe('List of URLs to extract content from.'),
+      },
+    }, async ({ urls }) => {
+      return tavilyPost('/extract', { urls });
     });
   }
 

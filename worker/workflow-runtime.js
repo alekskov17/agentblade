@@ -23,7 +23,7 @@ function findWorkflowEdgeKey(graph, fromNodeKey, toNodeKey) {
   return edge?.key ? String(edge.key).trim() : "";
 }
 
-function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, apiPatch, handlers = {}, taskAdapter = null, mcpInvoker = null, subagentInvoker = null }) {
+function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, apiPatch, handlers = {}, taskAdapter = null, mcpInvoker = null, subagentInvoker = null, agentLoopInvoker = null, routerInvoker = null }) {
   const state = {
     execution: null,
     currentNodeKey: executionPlan?.startNodeKey || null,
@@ -201,6 +201,101 @@ function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, ap
     });
   }
 
+  async function executeRouterNode(node, params = {}) {
+    if (typeof routerInvoker !== "function" || !project) {
+      throw new Error("Router execution is not configured for this workflow runtime");
+    }
+
+    const config = params.config && typeof params.config === "object" && !Array.isArray(params.config)
+      ? params.config
+      : {};
+    const templateState = {
+      run: { id: run?.id || null, taskId: run?.taskId || null, branchId: run?.branchId || null },
+      workflow: { state: state.stateJson, result: state.resultJson },
+      input: params.inputJson || {},
+      state: params.stateJson || {},
+    };
+
+    const resolvedPrompt = String(resolveNodeConfigTemplates(config.prompt || "", templateState) || "").trim();
+    const routes = Array.isArray(config.routes) ? config.routes : [];
+
+    if (!routes.length) {
+      throw new Error("llm_router node requires config.routes with at least one entry");
+    }
+
+    // Resolve the next node by finding the edge whose key matches the chosen edgeKey
+    const { chosenEdgeKey, reasoning } = await routerInvoker(project, {
+      run,
+      node,
+      prompt: resolvedPrompt,
+      routes,
+      inputJson: params.inputJson || {},
+      stateJson: params.stateJson || {},
+    });
+
+    const graph = executionPlan.workflowGraph;
+    const outgoingEdges = graph
+      ? (graph.edges || []).filter((e) => String(e.from || "").trim() === String(node.key || "").trim())
+      : [];
+    const matchedEdge = outgoingEdges.find((e) => String(e.key || "").trim() === chosenEdgeKey);
+    const resolvedNextKey = matchedEdge
+      ? String(matchedEdge.to || "").trim()
+      : (outgoingEdges[0] ? String(outgoingEdges[0].to || "").trim() : null);
+
+    const storeAs = String(config.storeAs || "routerDecision").trim() || "routerDecision";
+
+    return {
+      chosenEdgeKey,
+      reasoning,
+      resolvedNextKey,
+      storeAs,
+    };
+  }
+
+  async function executeAgentLoopNode(node, params = {}) {
+    if (typeof agentLoopInvoker !== "function" || !project) {
+      throw new Error("Agent loop execution is not configured for this workflow runtime");
+    }
+
+    const config = params.config && typeof params.config === "object" && !Array.isArray(params.config)
+      ? params.config
+      : {};
+    const templateState = {
+      run: {
+        id: run?.id || null,
+        taskId: run?.taskId || null,
+        branchId: run?.branchId || null,
+      },
+      workflow: {
+        state: state.stateJson,
+        result: state.resultJson,
+      },
+      input: params.inputJson || {},
+      state: params.stateJson || {},
+    };
+
+    const resolvedSystemPrompt = String(resolveNodeConfigTemplates(config.systemPrompt || "", templateState) || "").trim();
+    const resolvedMaxIterations = Math.max(1, Math.min(10, Number(config.maxIterations || 5) || 5));
+    const resolvedMaxOutputTokens = Math.max(256, Math.min(8192, Number(config.maxOutputTokens || 4096) || 4096));
+    const resolvedAllowedTools = Array.isArray(config.tools) && config.tools.length && config.tools[0] !== "all"
+      ? config.tools.map(String)
+      : null;
+    const resolvedModel = String(resolveNodeConfigTemplates(config.model || "", templateState) || "").trim();
+
+    return await agentLoopInvoker(project, {
+      run,
+      node,
+      systemPrompt: resolvedSystemPrompt,
+      allowedTools: resolvedAllowedTools,
+      maxIterations: resolvedMaxIterations,
+      maxOutputTokens: resolvedMaxOutputTokens,
+      model: resolvedModel || null,
+      inputJson: params.inputJson || {},
+      stateJson: params.stateJson || {},
+      messages: params.messages || [],
+    });
+  }
+
   async function enterNode(node, inputJson = {}, options = {}) {
     if (!state.execution?.id || !node?.key || !node?.type) {
       return null;
@@ -350,6 +445,8 @@ function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, ap
     completeNode,
     dispatchNode,
     enterNode,
+    executeAgentLoopNode,
+    executeRouterNode,
     executeMcpToolNode,
     executeSubagentNode,
     executionPlan,

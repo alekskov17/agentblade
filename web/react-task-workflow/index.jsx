@@ -41,7 +41,11 @@ function WorkflowCanvasNode({ data, selected }) {
         ? "validation"
         : data.type === "condition"
           ? "condition"
-          : "default";
+          : data.type === "llm_router"
+            ? "router"
+            : "default";
+
+  const routes = Array.isArray(data.routes) && data.routes.length ? data.routes : null;
 
   return (
     <div className={`workflow-node-card workflow-node-card-${accent}${selected ? " workflow-node-card-selected" : ""}${data.hasErrors ? " workflow-node-card-invalid" : ""}`} title={data.errorSummary || typeDescription}>
@@ -55,7 +59,37 @@ function WorkflowCanvasNode({ data, selected }) {
       </div>
       <div className="workflow-node-label">{data.label || "Node"}</div>
       <div className="workflow-node-subline">{String(data.type || "node").toUpperCase()}</div>
-      <Handle type="source" position={Position.Right} />
+
+      {routes ? (
+        // One handle per route, evenly spaced on the right side
+        routes.map((route, i) => {
+          const total = routes.length;
+          const offsetPct = total === 1 ? 50 : Math.round((i / (total - 1)) * 100);
+          return (
+            <Handle
+              key={route.edgeKey || i}
+              id={route.edgeKey || `route-${i}`}
+              type="source"
+              position={Position.Right}
+              style={{ top: `${offsetPct}%` }}
+              title={route.label || route.edgeKey || ""}
+            />
+          );
+        })
+      ) : (
+        <Handle type="source" position={Position.Right} />
+      )}
+
+      {routes && (
+        <div className="workflow-node-router-routes">
+          {routes.map((route, i) => (
+            <div key={route.edgeKey || i} className="workflow-node-router-route">
+              <span className="workflow-node-router-dot" />
+              <span>{route.label || route.edgeKey || `route-${i}`}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -289,8 +323,14 @@ function toFlowNodes(nodes, edges) {
       hasErrors: Array.isArray(node.validationIssues) && node.validationIssues.length > 0,
       errorCount: Array.isArray(node.validationIssues) ? node.validationIssues.length : 0,
       errorSummary: Array.isArray(node.validationIssues) ? node.validationIssues.join("\n") : "",
+      routes: node.type === "llm_router" && Array.isArray(node.config?.routes) ? node.config.routes : null,
     },
-    style: { width: 190 },
+    style: {
+      width: 190,
+      ...(node.type === "llm_router" && Array.isArray(node.config?.routes) && node.config.routes.length > 2
+        ? { minHeight: 60 + node.config.routes.length * 18 }
+        : {}),
+    },
     selected: false,
     draggable: true,
     selectable: true,
@@ -536,7 +576,7 @@ function nextEdgeKey(edges) {
   return `edge-${index}`;
 }
 
-function buildWorkflowEdge(edges, sourceKey, targetKey) {
+function buildWorkflowEdge(edges, sourceKey, targetKey, forcedKey = null) {
   const from = String(sourceKey || "").trim();
   const to = String(targetKey || "").trim();
   if (!from || !to || from === to) {
@@ -549,7 +589,7 @@ function buildWorkflowEdge(edges, sourceKey, targetKey) {
   }
 
   return {
-    key: nextEdgeKey(edges),
+    key: forcedKey || nextEdgeKey(edges),
     from,
     to,
   };
@@ -762,7 +802,12 @@ function VisualBuilder({
   };
 
   const handleConnect = (connection) => {
-    const nextEdge = buildWorkflowEdge(workflowEdges, connection.source, connection.target);
+    const sourceNode = workflowNodes.find((n) => n.key === connection.source);
+    const routerEdgeKey =
+      sourceNode?.type === "llm_router" && connection.sourceHandle && connection.sourceHandle !== "default"
+        ? connection.sourceHandle
+        : null;
+    const nextEdge = buildWorkflowEdge(workflowEdges, connection.source, connection.target, routerEdgeKey);
     if (!nextEdge) {
       return;
     }

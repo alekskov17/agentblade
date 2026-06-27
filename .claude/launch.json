@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "docker",
+      "runtimeArgs": ["exec", "-it", "agent-nginx", "echo", "ok"],
+      "port": 3000
+    }
+  ]
+}

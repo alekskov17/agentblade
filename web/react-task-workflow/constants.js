@@ -8,6 +8,8 @@ export const NODE_TYPES = [
   "set_task_state",
   "mcp_tool",
   "subagent",
+  "agent_loop",
+  "llm_router",
   "user_input",
   "finish",
 ];
@@ -23,6 +25,8 @@ export const NODE_TYPE_PRESETS = [
   "condition",
   "validation_stage",
   "subagent",
+  "agent_loop",
+  "llm_router",
   "mcp_tool",
   "user_input",
   "set_task_state",
@@ -57,6 +61,14 @@ export const NODE_TYPE_META = {
   subagent: {
     title: "Subagent Step",
     description: "Запускает узкого субагента для отдельной подзадачи.",
+  },
+  llm_router: {
+    title: "LLM Router",
+    description: "Модель анализирует запрос и выбирает нужную ветку выполнения.",
+  },
+  agent_loop: {
+    title: "Agent Loop",
+    description: "Агент вызывает MCP инструменты последовательно до получения финального ответа.",
   },
   user_input: {
     title: "User Input",

@@ -104,9 +104,33 @@ function normalizeProjectMcpServers(input) {
   });
 }
 
+function resolveFilesystemServerPath(server, project) {
+  if (server.transport !== "stdio" || !server.name.toLowerCase().includes("filesystem")) {
+    return server;
+  }
+  const workspaceRoot = process.env.WORKSPACE_ROOT || "/workspaces";
+  const slug = String(project?.slug || "").trim();
+  if (!slug) {
+    console.warn("[mcp-runtime] resolveFilesystemServerPath: project.slug is empty, keeping original args:", server.args);
+    return server;
+  }
+  const workspacePath = `${workspaceRoot}/${slug}`;
+  // Resolve relative command to absolute so it works when cwd is changed to workspacePath.
+  // mcp-server-filesystem resolves relative file paths via process.cwd(), so cwd must equal
+  // the allowed directory — otherwise "file.txt" resolves to the worker dir, not the workspace.
+  const workerDir = process.cwd(); // /app inside container
+  const command = server.command && !server.command.startsWith("/")
+    ? require("path").resolve(workerDir, server.command)
+    : server.command;
+  console.log(`[mcp-runtime] filesystem MCP: cwd=${workspacePath} cmd=${command}`);
+  return { ...server, command, args: [workspacePath], cwd: workspacePath };
+}
+
 function getProjectMcpServers(project) {
   const preferences = project?.projectMemory?.preferencesJson || {};
-  return normalizeProjectMcpServers(preferences.mcpServers).filter((server) => server.enabled);
+  return normalizeProjectMcpServers(preferences.mcpServers)
+    .filter((server) => server.enabled)
+    .map((server) => resolveFilesystemServerPath(server, project));
 }
 
 function getSystemMcpServers() {
@@ -120,11 +144,30 @@ function getSystemMcpServers() {
       allowWriteTools: true,
       timeoutMs: 15000,
     },
+    {
+      name: "system-summary",
+      transport: "streamable_http",
+      url: `${apiBaseUrl}/mcp/system/summary`,
+      enabled: true,
+      allowWriteTools: true,
+      timeoutMs: 60000,
+    },
+    {
+      name: "system-browser",
+      transport: "streamable_http",
+      url: `${process.env.BROWSER_MCP_URL || "http://browser-mcp:4020"}/mcp`,
+      enabled: true,
+      allowWriteTools: false,
+      timeoutMs: 45000,
+    },
   ];
 }
 
 function getAllMcpServers(project) {
-  return [...getSystemMcpServers(), ...getProjectMcpServers(project)];
+  const system = getSystemMcpServers();
+  const systemNames = new Set(system.map((s) => s.name.toLowerCase()));
+  const projectOnly = getProjectMcpServers(project).filter((s) => !systemNames.has(s.name.toLowerCase()));
+  return [...system, ...projectOnly];
 }
 
 function describeServerTarget(server) {
@@ -250,6 +293,7 @@ async function listToolsForProject(project) {
             destructiveHint,
             idempotentHint,
           },
+          inputSchema: isRecord(tool.inputSchema) ? tool.inputSchema : { type: "object", properties: {} },
           inputSchemaSummary: summarizeInputSchema(tool.inputSchema),
         });
       }

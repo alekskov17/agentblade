@@ -303,6 +303,55 @@ function createWorkflowNodeHandlers() {
         };
       },
     },
+    agent_loop: {
+      type: "agent_loop",
+      async execute(ctx) {
+        const {
+          runtime,
+          node,
+          inputJson,
+          fromNodeKey,
+          nextNodeKey,
+          stateJson,
+        } = ctx;
+
+        const nodeExecution = await runtime.enterNode(node, inputJson, { fromNodeKey });
+
+        const config = node?.config && typeof node.config === "object" && !Array.isArray(node.config)
+          ? node.config
+          : {};
+
+        const loopResult = await runtime.executeAgentLoopNode(node, {
+          inputJson,
+          stateJson,
+          config,
+        });
+
+        const storeAs = String(config.storeAs || "agentLoopResult").trim() || "agentLoopResult";
+        const nextKey = nextNodeKey || runtime.resolveNextNodeKey(node.key, {
+          ...runtime.state.stateJson,
+          ...stateJson,
+          [storeAs]: loopResult,
+        });
+
+        await runtime.completeNode(nodeExecution, node, {
+          finalText: loopResult.finalText,
+          iterations: loopResult.iterations,
+          toolCallCount: loopResult.toolCallLog.length,
+        }, {
+          nextNodeKey: nextKey || null,
+          stateJson: {
+            ...stateJson,
+            [storeAs]: loopResult,
+          },
+        });
+
+        return {
+          nodeExecution,
+          nextNodeKey: nextKey || null,
+        };
+      },
+    },
     finish: {
       type: "finish",
       async execute(ctx) {

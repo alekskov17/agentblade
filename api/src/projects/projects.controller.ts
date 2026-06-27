@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { CreateProjectDto } from '../common/dto/create-project.dto';
 import { UpdateProjectMemoryDto } from '../common/dto/update-project-memory.dto';
 import { UpdateProjectSettingsDto } from '../common/dto/update-project-settings.dto';
@@ -28,6 +28,14 @@ export class ProjectsController {
   @Get(':id/workspace/tree')
   async getWorkspaceTree(@Param('id') id: string): Promise<unknown> {
     return await this.projectsService.getWorkspaceTree(id);
+  }
+
+  @Delete(':id/workspace/file')
+  async deleteWorkspaceFile(
+    @Param('id') id: string,
+    @Query('path') filePath: string,
+  ): Promise<unknown> {
+    return await this.projectsService.deleteWorkspaceFile(id, filePath);
   }
 
   @Get(':id/workspace/file')

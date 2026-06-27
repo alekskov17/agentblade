@@ -298,6 +298,7 @@ export function renderMcpSlidePanel({
           <select id="mcp-adapter-kind" class="select">
             <option value="docker-swarm"${form.kind === "docker-swarm" ? " selected" : ""}>docker-swarm</option>
             <option value="portainer"${form.kind === "portainer" ? " selected" : ""}>portainer</option>
+            <option value="tavily"${form.kind === "tavily" ? " selected" : ""}>tavily (web search)</option>
             <option value="openapi"${form.kind === "openapi" ? " selected" : ""}>openapi</option>
             <option value="rest-manual"${form.kind === "rest-manual" ? " selected" : ""}>rest-manual</option>
             <option value="graphql"${form.kind === "graphql" ? " selected" : ""}>graphql</option>
@@ -371,6 +372,17 @@ export function renderMcpSlidePanel({
             </div>
           </div>
           <div class="hint" style="margin-top: 8px;">Runtime сейчас использует manager endpoint, API version и TLS settings. Для mtls_external нужны cert/key paths.</div>
+        </div>
+        <div id="tavily-fields" class="mini-card" style="grid-column: 1 / -1;${form.kind === "tavily" ? "" : " display: none;"}">
+          <div class="item-title">Tavily Web Search</div>
+          <div class="hint" style="margin-top: 4px;">Даёт модели инструменты <code>web_search</code> и <code>web_extract</code> через Tavily API. Получи ключ на <a href="https://tavily.com" target="_blank">tavily.com</a> (бесплатный tier: 1000 запросов/мес).</div>
+          <div class="panel-grid" style="margin-top: 12px;">
+            <div class="form-grid" style="grid-column: 1 / -1;">
+              <div class="section-title">Tavily API Key</div>
+              <input id="mcp-adapter-tavily-api-key" class="field" placeholder="tvly-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" value="${escapeHtml(form.tavilyApiKey || "")}" />
+              <div class="hint" style="margin-top: 4px;">Сохраняется в Headers как <code>Authorization: Bearer tvly-...</code>. Base URL выставится автоматически.</div>
+            </div>
+          </div>
         </div>
         <div id="portainer-fields" class="mini-card" style="grid-column: 1 / -1;${form.kind === "portainer" ? "" : " display: none;"}">
           <div class="item-title">Portainer Connection</div>
@@ -457,11 +469,15 @@ export function renderMcpSlidePanel({
       const kind = el("mcp-adapter-kind").value;
       const dockerNode = el("docker-swarm-fields");
       const portainerNode = el("portainer-fields");
+      const tavilyNode = el("tavily-fields");
       if (dockerNode) {
         dockerNode.style.display = kind === "docker-swarm" ? "" : "none";
       }
       if (portainerNode) {
         portainerNode.style.display = kind === "portainer" ? "" : "none";
+      }
+      if (tavilyNode) {
+        tavilyNode.style.display = kind === "tavily" ? "" : "none";
       }
     });
     el("mcp-adapter-save").addEventListener("click", () => ctx.withUiError(ctx.actions.saveMcpAdapterSettings));

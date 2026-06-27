@@ -205,6 +205,37 @@ export class ProjectsService {
     }
   }
 
+  async deleteWorkspaceFile(id: string, filePath: string) {
+    const project = await this.getOrThrow(id);
+    const workspaceRoot = process.env.WORKSPACE_ROOT || '/workspaces';
+    const resolvedRootPath = project.workspace?.rootPath || path.join(workspaceRoot, project.slug);
+    const normalizedRootPath = path.resolve(resolvedRootPath);
+    const requestedPath = String(filePath || '').trim();
+
+    if (!requestedPath) {
+      throw new NotFoundException('File path is required');
+    }
+
+    const absolutePath = path.resolve(normalizedRootPath, requestedPath);
+    if (!absolutePath.startsWith(normalizedRootPath + path.sep) && absolutePath !== normalizedRootPath) {
+      throw new NotFoundException('File path escapes workspace root');
+    }
+
+    try {
+      const stat = await fs.stat(absolutePath);
+      if (!stat.isFile()) {
+        throw new NotFoundException(`Path ${requestedPath} is not a file`);
+      }
+      await fs.unlink(absolutePath);
+      return { projectId: project.id, path: requestedPath, deleted: true };
+    } catch (err: unknown) {
+      if (err instanceof NotFoundException) throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') throw new NotFoundException(`File ${requestedPath} not found`);
+      throw err;
+    }
+  }
+
   async updateProjectMemory(id: string, input: UpdateProjectMemoryDto) {
     const project = await this.getOrThrow(id);
 
@@ -401,6 +432,24 @@ export class ProjectsService {
         timeoutMs: 15000,
         sourceType: 'system',
         url: `${apiBaseUrl}/mcp/system/scheduled-jobs`,
+      },
+      {
+        name: 'system-summary',
+        transport: 'streamable_http',
+        enabled: true,
+        allowWriteTools: true,
+        timeoutMs: 60000,
+        sourceType: 'system',
+        url: `${apiBaseUrl}/mcp/system/summary`,
+      },
+      {
+        name: 'system-browser',
+        transport: 'streamable_http',
+        enabled: true,
+        allowWriteTools: false,
+        timeoutMs: 45000,
+        sourceType: 'system',
+        url: `${process.env.BROWSER_MCP_URL || 'http://browser-mcp:4020'}/mcp`,
       },
     ];
   }

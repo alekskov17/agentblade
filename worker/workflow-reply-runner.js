@@ -26,7 +26,20 @@ async function executeReplyLifecycle({
 
   const messagesResponse = await apiGet(`/messages?branchId=${run.branchId}`);
   const messages = messagesResponse.items || [];
-  const replyPayload = await generateAssistantReply(run, messages, project);
+
+  // Run workflow prelude FIRST (router → agent_loop → ...) so results are available to the model.
+  const preludeRouteOutcome = await executeWorkflowPrelude(workflowRuntime, {
+    run,
+    taskState: null,
+    reply: null,
+    validationNeeded: false,
+    messages,
+  });
+  const workflowPromptNodeKey = preludeRouteOutcome.promptNodeKey || "";
+
+  const replyPayload = await generateAssistantReply(run, messages, project, {
+    preludeRouteOutcome,
+  });
   const rawReply = replyPayload.rawReply;
   const parsedTaskState = parseTaskStateBlock(rawReply);
   const parsedTaskStepUpdate = parseTaskStepUpdateBlock(rawReply);
@@ -75,14 +88,6 @@ async function executeReplyLifecycle({
     ? (executionPlan.workflowGraph?.nodes || []).some((n) => n.type === "validation_stage" || String(n.stage || "").trim() === "validation")
     : true;
   const validationNeeded = !!run.taskId && hasValidationNode && shouldRunValidation(taskState, reply);
-
-  const preludeRouteOutcome = await executeWorkflowPrelude(workflowRuntime, {
-    run,
-    taskState,
-    reply,
-    validationNeeded,
-  });
-  const workflowPromptNodeKey = preludeRouteOutcome.promptNodeKey || "";
 
   await apiPatch(`/runs/${run.id}/status`, {
     status: "running",

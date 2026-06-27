@@ -281,6 +281,41 @@
     linear-gradient(180deg, rgba(16, 23, 39, 0.98), rgba(10, 15, 27, 0.98));
 }
 
+.workflow-node-card-router {
+  border-color: rgba(180, 145, 255, 0.28);
+  background:
+    radial-gradient(circle at top right, rgba(160, 110, 255, 0.13), transparent 26%),
+    linear-gradient(180deg, rgba(16, 23, 39, 0.98), rgba(10, 15, 27, 0.98));
+}
+
+.workflow-node-router-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(180, 145, 255, 0.15);
+}
+
+.workflow-node-router-route {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 10px/1.2 var(--font-body, sans-serif);
+  color: rgba(200, 175, 255, 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workflow-node-router-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(180, 145, 255, 0.7);
+  flex-shrink: 0;
+}
+
 .workflow-node-head {
   display: flex;
   align-items: center;

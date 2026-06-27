@@ -713,10 +713,24 @@
         font: 700 11px/1 var(--font-mono);
         cursor: pointer;
         flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .icon-btn svg {
+        width: 13px;
+        height: 13px;
+        pointer-events: none;
       }
 
       .icon-btn:hover {
         border-color: var(--accent);
+      }
+
+      .icon-btn.copied {
+        color: #4caf80;
+        border-color: #4caf80;
       }
 
       .icon-btn.danger {
@@ -955,17 +969,74 @@
         font-size: 13px;
         color: var(--fg);
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1 1 0;
       }
 
       .tree-type {
         font-size: 11px;
         color: var(--muted);
+        flex-shrink: 0;
+      }
+
+      .tree-row {
+        border-radius: 4px;
+        transition: background 0.1s;
+        padding: 2px 4px;
+        user-select: none;
+      }
+
+      .tree-row:hover {
+        background: rgba(170, 235, 255, 0.06);
+      }
+
+      .tree-row:hover .tree-action {
+        opacity: 1;
+      }
+
+      .tree-row.selected {
+        background: rgba(100, 200, 255, 0.12);
+        outline: 1px solid rgba(100, 200, 255, 0.3);
+      }
+
+      .tree-action {
+        opacity: 0;
+        transition: opacity 0.15s;
+        flex-shrink: 0;
+        width: 20px;
+        height: 20px;
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 3px;
+        padding: 0;
+      }
+
+      .tree-action:hover {
+        color: #e05c5c;
+        background: rgba(224, 92, 92, 0.12);
+      }
+
+      .tree-action svg {
+        width: 12px;
+        height: 12px;
+        pointer-events: none;
       }
 
       .tree-children {
         margin-left: 12px;
         padding-left: 8px;
         border-left: 1px solid rgba(170, 235, 255, 0.18);
+      }
+
+      .tree-children.collapsed {
+        display: none;
       }
 
       .link-btn {

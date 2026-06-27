@@ -435,6 +435,12 @@ export function createActions(ctx) {
     state.workspaceTree = await api.request(`/projects/${state.selectedProjectId}/workspace/tree`);
   }
 
+  async function deleteWorkspaceFile(projectId, filePath) {
+    await api.request(`/projects/${projectId}/workspace/file?path=${encodeURIComponent(filePath)}`, {
+      method: "DELETE",
+    });
+  }
+
   async function saveProjectMemory() {
     const project = state.projects.find((item) => item.id === state.selectedProjectId);
     if (!project) {
@@ -812,6 +818,7 @@ export function createActions(ctx) {
     const tlsKeyPath = readText("mcp-adapter-portainer-tls-key-path") || readText("mcp-adapter-tls-key-path");
     const tlsCaPath = readText("mcp-adapter-portainer-tls-ca-path") || readText("mcp-adapter-tls-ca-path");
     const tlsServerName = readText("mcp-adapter-portainer-tls-server-name") || readText("mcp-adapter-tls-server-name");
+    const tavilyApiKey = readText("mcp-adapter-tavily-api-key");
     const notes = readText("mcp-adapter-notes");
     const readOnly = Boolean(el("mcp-adapter-read-only")?.checked);
     const attached = Boolean(el("mcp-adapter-attached")?.checked);
@@ -863,6 +870,10 @@ export function createActions(ctx) {
       }
     }
 
+    if (kind === "tavily" && tavilyApiKey) {
+      headers.Authorization = `Bearer ${tavilyApiKey}`;
+    }
+
     const body = {
       name,
       kind,
@@ -871,7 +882,9 @@ export function createActions(ctx) {
         ? managerEndpoint || baseUrl
         : kind === "portainer"
           ? portainerUrl || baseUrl
-          : baseUrl,
+          : kind === "tavily"
+            ? "https://api.tavily.com"
+            : baseUrl,
       schemaUrl,
       authType,
       readOnly,
@@ -1186,6 +1199,8 @@ export function createActions(ctx) {
     }
     if (!hasActiveRun && state.composerState.mode !== "idle") {
       ctx.renderer.setComposerState("idle");
+      // Run just finished — refresh workspace tree so new files appear immediately
+      loadWorkspaceTree().then(() => ctx.renderer.renderWorkspacePanel()).catch(() => {});
     }
     if (!hasActiveRun) {
       ctx.renderer.renderComposerStatus();
@@ -1511,6 +1526,8 @@ export function createActions(ctx) {
     loadMcpAdapters,
     loadMcpServerCatalog,
     loadProjects,
+    deleteWorkspaceFile,
+    loadWorkspaceTree,
     loadTaskWorkflowDefinition,
     loadTaskWorkflowExecutions,
     loadTaskWorkflows,

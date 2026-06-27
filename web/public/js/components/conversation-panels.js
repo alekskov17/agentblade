@@ -32,6 +32,7 @@ export function renderMessagesPanel({
   }
 
   root.innerHTML = state.messages.map((message) => renderMessageCard(message)).join("");
+  if (window.lucide) window.lucide.createIcons();
 
   const latestMessage = state.messages[state.messages.length - 1];
   const nextMessageKey = latestMessage ? `${latestMessage.id}:${state.messages.length}` : "";
@@ -39,6 +40,18 @@ export function renderMessagesPanel({
 
   state.messagesView.initialized = true;
   state.messagesView.lastMessageKey = nextMessageKey;
+
+  root.querySelectorAll("[data-message-copy]").forEach((node) => {
+    node.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const message = state.messages.find((item) => item.id === node.dataset.messageCopy);
+      if (!message) return;
+      navigator.clipboard.writeText(message.contentText || "").then(() => {
+        node.classList.add("copied");
+        setTimeout(() => node.classList.remove("copied"), 1500);
+      });
+    });
+  });
 
   root.querySelectorAll("[data-message-open]").forEach((node) => {
     node.addEventListener("click", (event) => {

@@ -1,28 +1,43 @@
 import { escapeHtml } from "../utils.js";
 
-function renderWorkspaceNodes(nodes = []) {
+function renderWorkspaceNodes(nodes = [], collapsedPaths = new Set()) {
   if (!nodes.length) {
     return '<div class="empty">Workspace is empty.</div>';
   }
 
   return nodes.map((node) => {
-    const icon = node.type === "directory" ? "▾" : "·";
-    const kind = node.type === "directory" ? "dir" : "file";
-    const children = Array.isArray(node.children) && node.children.length
-      ? `<div class="tree-children">${renderWorkspaceNodes(node.children)}</div>`
+    const isDir = node.type === "directory";
+    const hasChildren = isDir && Array.isArray(node.children) && node.children.length;
+    const isCollapsed = collapsedPaths.has(node.path);
+
+    const toggleIcon = isDir
+      ? (hasChildren ? (isCollapsed ? "▶" : "▼") : "▷")
       : "";
-    const openPreviewAction = node.type === "file"
-      ? ` data-file-path="${escapeHtml(node.path)}"`
+    const fileIcon = isDir
+      ? `<i data-lucide="${isCollapsed ? "folder" : "folder-open"}" style="width:13px;height:13px;color:var(--accent-cyan);flex-shrink:0;"></i>`
+      : `<i data-lucide="file-text" style="width:13px;height:13px;color:var(--muted);flex-shrink:0;"></i>`;
+
+    const deleteBtn = !isDir
+      ? `<button class="tree-action" data-delete-path="${escapeHtml(node.path)}" title="Удалить файл"><i data-lucide="trash-2"></i></button>`
       : "";
 
-    return '<div class="file-node">'
-      + `<div class="tree-row"${openPreviewAction}>`
-      + `<span class="tree-toggle">${icon}</span>`
-      + `<span class="tree-name">${escapeHtml(node.name)}</span>`
-      + `<span class="tree-type">${kind}</span>`
-      + "</div>"
+    const attrs = isDir
+      ? ` data-dir-path="${escapeHtml(node.path)}"`
+      : ` data-file-path="${escapeHtml(node.path)}"`;
+
+    const children = hasChildren
+      ? `<div class="tree-children${isCollapsed ? " collapsed" : ""}">${renderWorkspaceNodes(node.children, collapsedPaths)}</div>`
+      : "";
+
+    return `<div class="file-node">`
+      + `<div class="tree-row"${attrs} data-node-path="${escapeHtml(node.path)}">`
+      + `<span class="tree-toggle" style="color:var(--muted);font-size:9px;width:10px;flex:0 0 10px;">${toggleIcon}</span>`
+      + fileIcon
+      + `<span class="tree-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</span>`
+      + deleteBtn
+      + `</div>`
       + children
-      + "</div>";
+      + `</div>`;
   }).join("");
 }
 
@@ -241,24 +256,106 @@ export function renderWorkspacePanelView({
     return;
   }
 
+  const items = state.workspaceTree?.items || [];
+  const rootPath = state.workspaceTree?.rootPath || workspace.rootPath || "";
+  const isEmpty = items.length === 0;
+
+  if (!state._treeCollapsed) state._treeCollapsed = new Set();
+  if (!state._treeSelected) state._treeSelected = null;
+
   root.innerHTML = `
     <div class="mini-card">
-      <div class="item-title">Workspace Files</div>
-      <div class="hint" style="margin-top: 8px;">source: ${escapeHtml(state.workspaceTree?.source || "unknown")} | exists: ${state.workspaceTree?.exists ? "yes" : "no"}</div>
-      <div class="file-tree" style="margin-top: 12px;">
-        ${renderWorkspaceNodes(state.workspaceTree?.items || [])}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div class="item-title" style="margin:0;">Workspace Files</div>
+        <button id="workspace-tree-refresh" class="btn secondary" style="padding:2px 10px;font-size:11px;min-height:26px;display:inline-flex;align-items:center;gap:4px;">
+          <i data-lucide="refresh-cw" style="width:11px;height:11px;"></i> обновить
+        </button>
+      </div>
+      <div class="hint" style="margin-top:6px;word-break:break-all;">${escapeHtml(rootPath)}</div>
+      <div id="workspace-file-tree" class="file-tree" style="margin-top:10px;">
+        ${isEmpty
+          ? `<div class="hint" style="color:rgba(200,215,255,0.4);font-style:italic;">Папка пуста — агент ещё не создал файлы</div>`
+          : renderWorkspaceNodes(items, state._treeCollapsed)
+        }
+      </div>
+      <div id="workspace-selected-hint" style="margin-top:6px;font-size:11px;color:var(--muted);min-height:16px;">
+        ${state._treeSelected ? `<span>Выбрано: <code style="color:var(--accent-cyan)">${escapeHtml(state._treeSelected)}</code> &nbsp;Ctrl+C — копировать</span>` : ""}
       </div>
     </div>
     <div class="mini-card">
       <div class="item-title">Workspace Runtime</div>
       <div class="hint" style="margin-top: 8px;">storage: ${escapeHtml(workspace.storageDriver || "n/a")} | runtime: ${escapeHtml(workspace.runtimeProfile || "n/a")} | status: ${escapeHtml(workspace.status || "n/a")}</div>
-      <div class="hint" style="margin-top: 8px;">root: ${escapeHtml(state.workspaceTree?.rootPath || workspace.rootPath || "not resolved yet")}</div>
     </div>
   `;
+
+  if (window.lucide) window.lucide.createIcons();
+
+  root.querySelector("#workspace-tree-refresh")?.addEventListener("click", () => {
+    ctx.withUiError(() => ctx.actions.loadWorkspaceTree().then(() => ctx.renderer.renderWorkspacePanel()));
+  });
+
+  // Directory toggle
+  root.querySelectorAll("[data-dir-path]").forEach((node) => {
+    node.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const p = node.dataset.dirPath;
+      if (state._treeCollapsed.has(p)) {
+        state._treeCollapsed.delete(p);
+      } else {
+        state._treeCollapsed.add(p);
+      }
+      ctx.renderer.renderWorkspacePanel();
+    });
+  });
+
+  // File click — select + preview
   root.querySelectorAll("[data-file-path]").forEach((node) => {
     node.addEventListener("click", (event) => {
       event.stopPropagation();
+      state._treeSelected = node.dataset.filePath;
+      root.querySelectorAll(".tree-row").forEach((r) => r.classList.remove("selected"));
+      node.classList.add("selected");
+      const hint = root.querySelector("#workspace-selected-hint");
+      if (hint) hint.innerHTML = `<span>Выбрано: <code style="color:var(--accent-cyan)">${escapeHtml(state._treeSelected)}</code> &nbsp;Ctrl+C — копировать</span>`;
       ctx.withUiError(() => ctx.actions.openFilePreview(node.dataset.filePath));
     });
   });
+
+  // Delete file
+  root.querySelectorAll("[data-delete-path]").forEach((btn) => {
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const filePath = btn.dataset.deletePath;
+      openConfirmModal({
+        title: "Удалить файл",
+        subtitle: filePath,
+        message: `Удалить файл «${filePath}»? Это действие нельзя отменить.`,
+        confirmLabel: "Удалить",
+        onSubmit: async () => {
+          await ctx.actions.deleteWorkspaceFile(project.id, filePath);
+          if (state._treeSelected === filePath) state._treeSelected = null;
+          await ctx.actions.loadWorkspaceTree();
+          ctx.renderer.renderWorkspacePanel();
+        },
+      });
+    });
+  });
+
+  // Ctrl+C → copy selected filename
+  const treeEl = root.querySelector("#workspace-file-tree");
+  if (treeEl) {
+    treeEl.setAttribute("tabindex", "0");
+    treeEl.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "c" && state._treeSelected) {
+        event.preventDefault();
+        navigator.clipboard.writeText(state._treeSelected);
+      }
+    });
+  }
+
+  // Restore selected highlight
+  if (state._treeSelected) {
+    const sel = root.querySelector(`[data-file-path="${CSS.escape(state._treeSelected)}"]`);
+    if (sel) sel.classList.add("selected");
+  }
 }

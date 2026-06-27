@@ -13,6 +13,7 @@ import { TaskWorkflowsModule } from './task-workflows/task-workflows.module';
 import { McpModule } from './mcp/mcp.module';
 import { McpAdaptersModule } from './mcp-adapters/mcp-adapters.module';
 import { ScheduledJobsModule } from './scheduled-jobs/scheduled-jobs.module';
+import { SummaryModule } from './summary/summary.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { ScheduledJobsModule } from './scheduled-jobs/scheduled-jobs.module';
     McpModule,
     McpAdaptersModule,
     ScheduledJobsModule,
+    SummaryModule,
   ],
 })
 export class AppModule {}

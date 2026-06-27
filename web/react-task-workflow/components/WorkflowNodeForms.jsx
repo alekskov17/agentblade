@@ -5,6 +5,8 @@ import { SetTaskStateNodeForm } from "./node-forms/SetTaskStateNodeForm.jsx";
 import { McpToolNodeForm } from "./node-forms/McpToolNodeForm.jsx";
 import { SubagentNodeForm } from "./node-forms/SubagentNodeForm.jsx";
 import { UserInputNodeForm } from "./node-forms/UserInputNodeForm.jsx";
+import { AgentLoopNodeForm } from "./node-forms/AgentLoopNodeForm.jsx";
+import { LlmRouterNodeForm } from "./node-forms/LlmRouterNodeForm.jsx";
 
 export function WorkflowNodeForms({
   selectedNode,
@@ -109,6 +111,28 @@ export function WorkflowNodeForms({
         setNodeTaskError={setNodeTaskError}
         setNodeContextDraft={setNodeContextDraft}
         setNodeContextError={setNodeContextError}
+      />
+    );
+  }
+
+  if (selectedNode.type === "llm_router") {
+    return (
+      <LlmRouterNodeForm
+        config={config}
+        patchNodeConfig={patchNodeConfig}
+        hasNodeFieldIssue={hasNodeFieldIssue}
+      />
+    );
+  }
+
+  if (selectedNode.type === "agent_loop") {
+    return (
+      <AgentLoopNodeForm
+        config={config}
+        mcpServers={mcpServers}
+        mcpCatalogByServer={mcpCatalogByServer}
+        patchNodeConfig={patchNodeConfig}
+        hasNodeFieldIssue={hasNodeFieldIssue}
       />
     );
   }

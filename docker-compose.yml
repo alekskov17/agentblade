@@ -42,6 +42,7 @@ services:
     volumes:
       - ./api:/app
       - api_node_modules:/app/node_modules
+      - project_workspaces:${WORKSPACE_ROOT:-/workspaces}
     environment:
       PORT: 4000
       DATABASE_URL: postgresql://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-agent_platform}
@@ -69,6 +70,7 @@ services:
     volumes:
       - ./worker:/app
       - worker_node_modules:/app/node_modules
+      - project_workspaces:${WORKSPACE_ROOT:-/workspaces}
     environment:
       REDIS_URL: redis://redis:${REDIS_PORT:-6379}
       DATABASE_URL: postgresql://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-agent_platform}
@@ -76,6 +78,7 @@ services:
       API_BASE_URL: http://api:4000/api
       RUN_QUEUE_NAME: agent:runs:queue
       TASK_WORKFLOW_ENGINE_ENABLED: "true"
+      WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/workspaces}
     depends_on:
       postgres:
         condition: service_healthy
@@ -130,6 +133,21 @@ services:
       - "${REDIS_PORT:-6379}:6379"
     networks:
       - agent_net
+
+  browser-mcp:
+    build:
+      context: ./docker/browser-mcp
+      dockerfile: Dockerfile
+    container_name: agent-browser-mcp
+    ports:
+      - "${BROWSER_MCP_PORT:-4020}:4020"
+    environment:
+      PORT: 4020
+      CHROMIUM_PATH: /usr/bin/chromium
+      BROWSER_TIMEOUT: 30000
+    networks:
+      - agent_net
+    restart: unless-stopped
 
   portainer:
     image: portainer/portainer-ce:lts

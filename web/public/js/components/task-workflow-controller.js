@@ -86,6 +86,7 @@ export function createTaskWorkflowController({
       "set_task_state",
       "mcp_tool",
       "subagent",
+      "agent_loop",
       "user_input",
       "finish",
     ];
@@ -313,6 +314,34 @@ export function createTaskWorkflowController({
                     <textarea id="task-workflow-node-config-context" class="textarea json-textarea" placeholder='{"plan":"{{workflow.state.planResult}}"}'>${escapeHtml(jsonText(config.context, {}))}</textarea>
                   </div>
                 `
+            : node.type === "agent_loop"
+              ? `
+                  <div class="form-grid">
+                    <div class="section-title">Store Result As</div>
+                    <input id="task-workflow-node-config-store-as" class="field" value="${escapeHtml(String(config.storeAs || ""))}" placeholder="agentLoopResult" />
+                  </div>
+                  <div class="form-grid">
+                    <div class="section-title">Model</div>
+                    <input id="task-workflow-node-config-model" class="field" value="${escapeHtml(String(config.model || ""))}" placeholder="gpt-4.1-mini" />
+                  </div>
+                  <div class="form-grid">
+                    <div class="section-title">Max Iterations</div>
+                    <input id="task-workflow-node-config-max-iterations" class="field" type="number" min="1" max="10" value="${escapeHtml(String(config.maxIterations || 5))}" />
+                  </div>
+                  <div class="form-grid">
+                    <div class="section-title">Max Output Tokens</div>
+                    <input id="task-workflow-node-config-max-output-tokens" class="field" type="number" min="256" max="8192" value="${escapeHtml(String(config.maxOutputTokens || 4096))}" />
+                  </div>
+                  <div class="form-grid" style="grid-column: 1 / -1;">
+                    <div class="section-title">System Prompt</div>
+                    <textarea id="task-workflow-node-config-system-prompt" class="textarea" placeholder="You are an autonomous agent. Use tools to complete the task step by step.">${escapeHtml(String(config.systemPrompt || ""))}</textarea>
+                  </div>
+                  <div class="form-grid" style="grid-column: 1 / -1;">
+                    <div class="section-title">Allowed Tools (comma-separated, empty = all)</div>
+                    <input id="task-workflow-node-config-tools" class="field" value="${escapeHtml(Array.isArray(config.tools) ? config.tools.join(", ") : String(config.tools || ""))}" placeholder="web_search, browser_open, summarize_messages" />
+                    <div class="hint" style="margin-top:4px;">Leave empty to allow all available MCP tools. Use tool names or server/tool format.</div>
+                  </div>
+                `
             : node.type === "user_input"
               ? `
                   <div class="form-grid" style="grid-column: 1 / -1;">
@@ -458,6 +487,11 @@ export function createTaskWorkflowController({
       assignIfPresent("task-workflow-node-config-context", "context", (value) => safeParseJson(value, {}));
       assignIfPresent("task-workflow-node-config-expected-action", "expectedAction");
       assignIfPresent("task-workflow-node-config-waiting-reason", "waitingReason");
+      assignIfPresent("task-workflow-node-config-max-iterations", "maxIterations", (value) => Number(value));
+      assignIfPresent("task-workflow-node-config-system-prompt", "systemPrompt");
+      assignIfPresent("task-workflow-node-config-tools", "tools", (value) =>
+        value.split(",").map((s) => s.trim()).filter(Boolean)
+      );
 
       nextNode.config = nextConfig;
       if (!nextNode.stage) {

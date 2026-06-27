@@ -5,6 +5,8 @@ const {
   getProjectMcpServers,
   listToolsForProject,
 } = require("./mcp-runtime");
+const { runAgentLoop } = require("./workflow-agent-loop");
+const { runLlmRouter } = require("./workflow-router");
 const {
   buildWorkflowContextBlocks,
   findNodeByStage,
@@ -224,6 +226,7 @@ async function executeWorkflowPrelude(runtime, params) {
     taskState,
     reply,
     validationNeeded,
+    messages,
   } = params;
   const startNodeKey = runtime.executionPlan.startNodeKey;
 
@@ -266,6 +269,88 @@ async function executeWorkflowPrelude(runtime, params) {
           stop: false,
         };
       },
+      llm_router: async ({ runtime: routeRuntime, node, context, previousNodeKey }) => {
+        const config = node?.config && typeof node.config === "object" && !Array.isArray(node.config)
+          ? node.config
+          : {};
+        const routerResult = await routeRuntime.executeRouterNode(node, {
+          inputJson: {
+            taskStage: context.taskStage,
+            taskTitle: context.taskTitle,
+            expectedAction: context.expectedAction,
+          },
+          stateJson: routeRuntime.state.stateJson,
+          config,
+        });
+
+        const nodeExecution = await routeRuntime.enterNode(node, {
+          taskStage: context.taskStage,
+        }, { fromNodeKey: previousNodeKey });
+
+        await routeRuntime.completeNode(nodeExecution, node, {
+          chosenEdgeKey: routerResult.chosenEdgeKey,
+          reasoning: routerResult.reasoning,
+        }, {
+          nextNodeKey: routerResult.resolvedNextKey || null,
+          stateJson: {
+            ...routeRuntime.state.stateJson,
+            [routerResult.storeAs]: {
+              edgeKey: routerResult.chosenEdgeKey,
+              reasoning: routerResult.reasoning,
+            },
+          },
+        });
+
+        return {
+          nextNodeKey: routerResult.resolvedNextKey || null,
+          contextPatch: {
+            routerDecision: routerResult.chosenEdgeKey,
+          },
+          stop: false,
+        };
+      },
+      agent_loop: async ({ runtime: routeRuntime, node, context, previousNodeKey }) => {
+        const config = node?.config && typeof node.config === "object" && !Array.isArray(node.config)
+          ? node.config
+          : {};
+        const loopResult = await routeRuntime.executeAgentLoopNode(node, {
+          inputJson: {
+            taskStage: context.taskStage,
+            taskTitle: context.taskTitle,
+          },
+          stateJson: routeRuntime.state.stateJson,
+          config,
+          messages: messages || [],
+        });
+
+        const storeAs = String(config.storeAs || "agentLoopResult").trim() || "agentLoopResult";
+        const nodeExecution = await routeRuntime.enterNode(node, {}, { fromNodeKey: previousNodeKey });
+        const nextNodeKey = routeRuntime.resolveNextNodeKey(node.key, {
+          ...routeRuntime.state.stateJson,
+          [storeAs]: loopResult,
+        });
+
+        await routeRuntime.completeNode(nodeExecution, node, {
+          finalText: loopResult.finalText,
+          iterations: loopResult.iterations,
+          toolCallCount: loopResult.toolCallLog?.length || 0,
+        }, {
+          nextNodeKey: nextNodeKey || null,
+          stateJson: {
+            ...routeRuntime.state.stateJson,
+            [storeAs]: loopResult,
+          },
+        });
+
+        return {
+          nextNodeKey: nextNodeKey || null,
+          contextPatch: {
+            agentLoopResult: loopResult.finalText,
+            promptNodeKey: nextNodeKey || null,
+          },
+          stop: !nextNodeKey || runtime.getNodeByKey(nextNodeKey)?.type === "llm_prompt",
+        };
+      },
       llm_prompt: async ({ runtime: routeRuntime, node, context, previousNodeKey }) => {
         await routeRuntime.runPlannedPath([{
           node,
@@ -277,8 +362,8 @@ async function executeWorkflowPrelude(runtime, params) {
             },
             outputJson: {
               replySummary: context.replySummary,
-              stage: context.normalizedTaskState.stage,
-              expectedAction: context.normalizedTaskState.expectedAction,
+              stage: context.normalizedTaskState?.stage,
+              expectedAction: context.normalizedTaskState?.expectedAction,
               validationNeeded: context.validationNeeded,
             },
             fromNodeKey: previousNodeKey,
@@ -303,6 +388,7 @@ async function executeWorkflowPrelude(runtime, params) {
   return {
     promptNodeKey: routeResult.context.promptNodeKey || "",
     startNodeKey,
+    context: routeResult.context,
   };
 }
 
@@ -641,6 +727,34 @@ function buildInstructions(run, project, options = {}) {
     + "You have access to the system-scheduled-jobs MCP server which lets you create, list, update, and delete scheduled jobs.\n"
     + "Use it when the user asks to run something on a schedule, at a specific time, or periodically.\n"
     + "\n"
+    + "Platform capability — project filesystem:\n"
+    + "You have access to the 'filesystem' MCP server for reading and writing files in the project workspace.\n"
+    + "Key tools (use EXACTLY these tool names):\n"
+    + "  - write_file(path, content) — create or overwrite a file. path is relative to workspace root.\n"
+    + "  - read_text_file(path) — read a file as text.\n"
+    + "  - list_directory(path) — list directory contents. Use '.' or '' for the root.\n"
+    + "  - directory_tree(path) — recursive directory listing.\n"
+    + "  - create_directory(path) — create a directory.\n"
+    + "  - edit_file(path, edits) — make targeted edits to an existing file.\n"
+    + "  - search_files(path, pattern) — search for files by name pattern.\n"
+    + "  - move_file(source, destination) — move or rename a file.\n"
+    + "IMPORTANT: NEVER call 'run', 'execute', or any other tool that does not exist in this list. "
+    + "To create a file, always use write_file. To read, always use read_text_file.\n"
+    + "\n"
+    + "Platform capability — web browser:\n"
+    + "You have access to the system-browser MCP server with headless Chrome tools:\n"
+    + "  - web_search(query, max_results?) — search the web via DuckDuckGo, returns titles/URLs/snippets.\n"
+    + "  - browser_open(url, wait_for?, max_chars?) — open any URL and read its full text content.\n"
+    + "  - browser_screenshot(url, full_page?) — take a screenshot of a webpage.\n"
+    + "  - browser_extract_links(url, filter?, max_links?) — extract all links from a page.\n"
+    + "Use these when the user asks about current events, wants to search the internet, needs to read a webpage, or asks for information that may have changed since your training.\n"
+    + "\n"
+    + "Platform capability — context summarization:\n"
+    + "You have access to the system-summary MCP server with two tools:\n"
+    + "  - summarize_messages(projectId, branchId, limit?, instructions?) — compresses recent conversation history into a short summary.\n"
+    + "  - summarize_text(projectId, text, instructions?, maxTokens?) — compresses any arbitrary text.\n"
+    + "Use these when the conversation is getting long, when the user asks to summarize the chat, or when you need to compress context before further processing.\n"
+    + "\n"
     + "Current runtime context (use these exact values in tool arguments):\n"
     + `  projectId: "${run.projectId}"\n`
     + `  chatId: "${run.chatId || ""}"\n`
@@ -676,7 +790,12 @@ function buildInstructions(run, project, options = {}) {
     + "Before answering any request that involves files, directories, code, external data, scheduled operations, or any action in the project environment — "
     + "first check whether an available MCP tool can fulfil or improve the answer. "
     + "If a suitable MCP tool exists, call it and use its result as the basis for your response. "
-    + "Only answer from memory when no relevant MCP tool is available or the question is clearly conceptual."
+    + "Only answer from memory when no relevant MCP tool is available or the question is clearly conceptual.\n"
+    + "\n"
+    + "CRITICAL — Act without asking permission:\n"
+    + "- NEVER ask the user whether to save, write, create, or delete a file. If the user says 'save', 'write to file', 'create file', or similar — do it immediately with the appropriate MCP tool.\n"
+    + "- NEVER say 'I will save...' or 'Saving...' without actually calling the tool in the same turn. Text description is NOT a substitute for a tool call.\n"
+    + "- If you wrote a file successfully via a tool, confirm it briefly. If you have not called the tool yet, do not claim you did."
   );
   parts.push("Reply as the project assistant. Be concrete, helpful, and implementation-oriented.");
   parts.push(
@@ -768,11 +887,16 @@ function buildMcpToolPlannerInstructions(run, project, tools) {
     "Choose at most one MCP tool call.",
     "Only choose a tool when it will materially improve the answer with external context or actions from the configured MCP server.",
     "If no tool is needed, return server: none and tool: none.",
-    "MANDATORY tool usage rules — these override the default 'only when needed' guidance:\n"
-    + "  - User asks to LIST files, folders, or directories → MUST call list_directory (or equivalent). Never answer from memory.\n"
-    + "  - User asks to READ a file's content → MUST call read_file. Never guess the content.\n"
-    + "  - User asks to SEARCH files → MUST call search_files.\n"
+    "CRITICAL: You MUST only choose tools that appear in the 'Available MCP tools' list below. "
+    + "NEVER invent or guess tool names. If the exact tool you need is not listed, choose a listed alternative or return server: none.\n"
+    + "MANDATORY tool usage rules — these override the default 'only when needed' guidance:\n"
+    + "  - User asks to CREATE/WRITE/SAVE a file → MUST call write_file (server=filesystem). NEVER call 'run' or any other tool.\n"
+    + "  - User asks to LIST files, folders, or directories → MUST call list_directory (server=filesystem). Never answer from memory.\n"
+    + "  - User asks to READ a file's content → MUST call read_text_file (server=filesystem). Never guess the content.\n"
+    + "  - User asks to SEARCH files → MUST call search_files (server=filesystem).\n"
     + "  - User asks about scheduled jobs (list, what's scheduled) → MUST call list_scheduled_jobs.\n"
+    + "  - User asks to SEARCH the internet, find current news/prices/events, or says 'найди в интернете'/'поищи'/'search the web' → MUST call web_search.\n"
+    + "  - User gives a URL and asks to READ/OPEN it → MUST call browser_open.\n"
     + "  - User asks to DO something 'in N minutes', 'in N hours', 'at HH:MM', 'later', 'after a delay', or says 'schedule'/'запланируй'/'через N минут'/'через N часов' → MUST call create_scheduled_job. "
     + "The scheduled job must be CREATED NOW via the tool — do NOT just describe the plan or update task steps without calling it. The tool call IS the action.\n"
     + "  Violation: replying 'I planned it' or updating task steps without actually calling create_scheduled_job is wrong. Call the tool.",
@@ -1339,7 +1463,7 @@ async function requestOpenAIResponse({ model, apiKey, instructions, input, maxOu
   return outputText.trim();
 }
 
-async function generateAssistantReply(run, messages, project) {
+async function generateAssistantReply(run, messages, project, options = {}) {
   const resolvedProject = project || await apiGet(`/projects/${run.projectId}`);
   const { provider, apiKey } = extractApiSettings(resolvedProject);
   const executionPlan = resolveExecutionPlan(run, resolvedProject);
@@ -1358,9 +1482,19 @@ async function generateAssistantReply(run, messages, project) {
   }
 
   const mcpExecution = await maybeExecuteMcpTool(run, messages, resolvedProject, apiKey);
+
+  // If agent_loop ran in prelude, inject its result as context for the model
+  const preludeRouteOutcome = options.preludeRouteOutcome || null;
+  const agentLoopText = preludeRouteOutcome?.context?.agentLoopResult
+    ? String(preludeRouteOutcome.context.agentLoopResult).trim()
+    : null;
+
   const extraContextBlocks = [
     ...buildWorkflowContextBlocks(executionPlan),
     ...(mcpExecution?.extraContextBlocks || []),
+    ...(agentLoopText
+      ? [`Agent loop result (use this as the basis for your reply, do not repeat research):\n${agentLoopText}`]
+      : []),
   ];
 
   const instructions = buildInstructions(run, resolvedProject, {
@@ -1449,6 +1583,112 @@ async function executeWorkflowSubagent(project, params = {}) {
     resultSummary: summarizeReply(outputText, 600),
     maxSubagentsPerRun: params.maxSubagentsPerRun || 3,
   };
+}
+
+async function executeWorkflowAgentLoop(project, params = {}) {
+  const { provider, apiKey } = extractApiSettings(project);
+  if (provider !== "openai") {
+    throw new Error(`Unsupported API provider for agent loop: ${provider}. Only openai is implemented.`);
+  }
+  if (!apiKey) {
+    throw new Error("Project API key is not configured.");
+  }
+
+  const run = params.run || {};
+  const stateJson = params.stateJson && typeof params.stateJson === "object" ? params.stateJson : {};
+  const inputJson = params.inputJson && typeof params.inputJson === "object" ? params.inputJson : {};
+  const rawMessages = Array.isArray(params.messages) ? params.messages : [];
+
+  // Build input messages: use real conversation history if available, otherwise build from context
+  let inputMessages;
+  if (rawMessages.length > 0) {
+    // Pass only user messages to the loop — assistant messages contain prior "I will do X"
+    // promises that confuse the loop model about what's already done vs. pending.
+    const userMessages = rawMessages
+      .filter((m) => m.role === "user")
+      .slice(-5)
+      .map((m) => ({
+        role: "user",
+        content: [{ type: "input_text", text: String(m.contentText || "").trim() }],
+      }))
+      .filter((m) => m.content[0].text);
+
+    inputMessages = userMessages.length > 0
+      ? userMessages
+      : [{ role: "user", content: [{ type: "input_text", text: "Execute the task." }] }];
+  } else {
+    const contextLines = [
+      stateJson && Object.keys(stateJson).length ? `Workflow state:\n${JSON.stringify(stateJson, null, 2)}` : "",
+      inputJson && Object.keys(inputJson).length ? `Node input:\n${JSON.stringify(inputJson, null, 2)}` : "",
+    ].filter(Boolean);
+    const userContent = [
+      "Execute the task using the available tools. Collect all needed information before giving a final answer.",
+      ...contextLines,
+    ].join("\n\n");
+    inputMessages = [{ role: "user", content: [{ type: "input_text", text: userContent }] }];
+  }
+
+  const instructions = [
+    params.systemPrompt || "You are an autonomous agent. Use the available tools to complete the task. Think step by step.",
+    "",
+    "Runtime context:",
+    `  projectId: "${run.projectId || ""}"`,
+    `  chatId: "${run.chatId || ""}"`,
+    `  branchId: "${run.branchId || ""}"`,
+    "",
+    "When you have all the information you need, write your final answer as plain text without calling any more tools.",
+  ].join("\n");
+
+  const result = await runAgentLoop({
+    model: params.model || project.defaultModel || "gpt-4.1-mini",
+    apiKey,
+    instructions,
+    inputMessages,
+    project,
+    allowedTools: params.allowedTools || null,
+    maxIterations: params.maxIterations || 5,
+    maxOutputTokens: params.maxOutputTokens || 4096,
+  });
+
+  return {
+    finalText: result.finalText,
+    resultSummary: summarizeReply(result.finalText, 600),
+    iterations: result.iterations,
+    toolCallLog: result.toolCallLog,
+  };
+}
+
+async function executeWorkflowRouter(project, params = {}) {
+  const { provider, apiKey } = extractApiSettings(project);
+  if (provider !== "openai") {
+    throw new Error(`Unsupported API provider for llm_router: ${provider}. Only openai is implemented.`);
+  }
+  if (!apiKey) {
+    throw new Error("Project API key is not configured.");
+  }
+
+  const run = params.run || {};
+  const stateJson = params.stateJson && typeof params.stateJson === "object" ? params.stateJson : {};
+  const inputJson = params.inputJson && typeof params.inputJson === "object" ? params.inputJson : {};
+
+  const contextLines = [
+    stateJson && Object.keys(stateJson).length ? `Workflow state:\n${JSON.stringify(stateJson, null, 2)}` : "",
+    inputJson && Object.keys(inputJson).length ? `Node input:\n${JSON.stringify(inputJson, null, 2)}` : "",
+  ].filter(Boolean);
+
+  const userContent = contextLines.length
+    ? contextLines.join("\n\n")
+    : "Choose the appropriate execution path based on the conversation context.";
+
+  const inputMessages = [{ role: "user", content: [{ type: "input_text", text: userContent }] }];
+
+  return await runLlmRouter({
+    model: project.defaultModel || "gpt-4.1-mini",
+    apiKey,
+    prompt: params.prompt || "",
+    routes: params.routes || [],
+    inputMessages,
+  });
 }
 
 function buildValidationInstructions(run, project) {
@@ -1665,6 +1905,8 @@ async function processRun(runId) {
     taskAdapter: workflowTaskAdapter,
     mcpInvoker: callToolForProject,
     subagentInvoker: executeWorkflowSubagent,
+    agentLoopInvoker: executeWorkflowAgentLoop,
+    routerInvoker: executeWorkflowRouter,
   });
   const executionContext = createWorkerExecutionContext({
     apiGet,
