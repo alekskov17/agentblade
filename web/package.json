@@ -3,13 +3,27 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "build:task-workflow-builder": "node scripts/build-task-workflow-builder.mjs",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "dev:react": "vite --host 0.0.0.0 --port 3001",
+    "build:react": "tsc -b && vite build",
+    "preview:react": "vite preview --port 3001",
+    "build:task-workflow-builder": "node scripts/build-task-workflow-builder.mjs"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.80.7",
     "@xyflow/react": "^12.11.1",
     "esbuild": "^0.28.1",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "lucide-react": "^0.469.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.1",
+    "@types/react": "^19.1.6",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
   }
 }
