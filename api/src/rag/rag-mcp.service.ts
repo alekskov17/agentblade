@@ -36,6 +36,18 @@ export class RagMcpService {
         annotations: { readOnlyHint: true, idempotentHint: true },
         inputSchema: {
           projectId: z.string().describe('Project UUID to search within.'),
+          runId: z
+            .string()
+            .optional()
+            .describe('Internal runtime context. Optional run UUID for audit linking.'),
+          branchId: z
+            .string()
+            .optional()
+            .describe('Internal runtime context. Optional branch UUID for audit linking.'),
+          chatId: z
+            .string()
+            .optional()
+            .describe('Internal runtime context. Optional chat UUID for audit linking.'),
           query: z
             .string()
             .min(1)
@@ -51,13 +63,39 @@ export class RagMcpService {
             .max(20)
             .optional()
             .describe('Number of results to return (default: 5, max: 20).'),
+          topKBefore: z
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe('How many raw vector candidates to fetch before filtering/reranking.'),
+          topKAfter: z
+            .number()
+            .int()
+            .min(1)
+            .max(20)
+            .optional()
+            .describe('How many results to keep after filtering/reranking.'),
+          similarityThreshold: z
+            .number()
+            .min(0)
+            .max(2)
+            .optional()
+            .describe('Maximum vector distance allowed. Lower is stricter.'),
         },
       },
-      async ({ projectId, query, limit }) => {
+      async ({ projectId, runId, branchId, chatId, query, limit, topKBefore, topKAfter, similarityThreshold }) => {
         const result = await this.ragService.search({
           projectId,
+          runId,
+          branchId,
+          chatId,
           query,
           limit: limit ?? 5,
+          topKBefore,
+          topKAfter,
+          similarityThreshold,
         });
 
         if (result.items.length === 0) {
@@ -85,7 +123,11 @@ export class RagMcpService {
 
         return {
           content: [{ type: 'text', text: formatted }],
-          structuredContent: { items: result.items, count: result.items.length },
+          structuredContent: {
+            items: result.items,
+            count: result.items.length,
+            meta: result.meta,
+          },
         };
       },
     );

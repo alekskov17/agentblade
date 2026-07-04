@@ -15,6 +15,8 @@ const {
   listToolsForProject,
 } = require("./mcp-runtime");
 
+const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
+
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -28,6 +30,53 @@ function cleanSingleLine(value, maxLength = 180) {
 
 function normalizeLane(value) {
   return cleanSingleLine(value || "", 80).toLowerCase();
+}
+
+function hasRagTool(toolCatalog = []) {
+  return (Array.isArray(toolCatalog) ? toolCatalog : []).some((item) =>
+    cleanSingleLine(item?.serverName || "", 120) === "system-rag"
+    && cleanSingleLine(item?.toolName || "", 120) === "rag_search"
+  );
+}
+
+function looksLikeExplicitWebRequest(text) {
+  const value = cleanSingleLine(text || "", 1200).toLowerCase();
+  if (!value) {
+    return false;
+  }
+
+  return (
+    /https?:\/\//i.test(value)
+    || /\b(url|website|site|web)\b/i.test(value)
+    || /\bинтернет\b/i.test(value)
+    || /\bв интернете\b/i.test(value)
+    || /\bна сайте\b/i.test(value)
+  );
+}
+
+function looksLikeRagFirstIntent(text) {
+  const value = cleanSingleLine(text || "", 1200).toLowerCase();
+  if (!value) {
+    return false;
+  }
+
+  return (
+    /\b(найди|найти|посмотри|смотри|проверь|проверить|поищи|поиск|search|find|look|check|inspect|show)\b/i.test(value)
+    || /\b(где|что в файле|что в проекте|по проекту|по коду|в коде|в проекте|в документации)\b/i.test(value)
+  );
+}
+
+function shouldForceRagFirst(preparation) {
+  const latestUserMessage = preparation?.messages?.latestUserMessage || "";
+  if (!hasRagTool(preparation?.toolCatalog || [])) {
+    return false;
+  }
+
+  if (!looksLikeRagFirstIntent(latestUserMessage)) {
+    return false;
+  }
+
+  return !looksLikeExplicitWebRequest(latestUserMessage);
 }
 
 function buildInputMessages(messages = []) {
@@ -87,6 +136,84 @@ function uniqueStrings(values, maxLength = 240) {
       .map((value) => cleanSingleLine(value, maxLength))
       .filter(Boolean),
   ));
+}
+
+function hasToolCall(toolNames = [], expectedName) {
+  const expected = cleanSingleLine(expectedName || "", 160);
+  if (!expected) {
+    return false;
+  }
+
+  return uniqueStrings(toolNames, 160).some((name) => cleanSingleLine(name, 160) === expected);
+}
+
+function trimJsonValue(value, depth = 0) {
+  if (depth > 3) {
+    return "[truncated]";
+  }
+
+  if (Array.isArray(value)) {
+    return value.slice(0, 8).map((item) => trimJsonValue(item, depth + 1));
+  }
+
+  if (typeof value === "string") {
+    return value.slice(0, 1000);
+  }
+
+  if (typeof value === "number" || typeof value === "boolean" || value == null) {
+    return value;
+  }
+
+  if (!isRecord(value)) {
+    return String(value).slice(0, 1000);
+  }
+
+  const entries = Object.entries(value).slice(0, 16).map(([key, entryValue]) => [
+    key,
+    trimJsonValue(entryValue, depth + 1),
+  ]);
+  return Object.fromEntries(entries);
+}
+
+function logPrompt(ctx, payload) {
+  if (!ctx?.projectId) {
+    return;
+  }
+
+  fetch(`${API_BASE_URL}/prompt-logs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      projectId: ctx.projectId,
+      runId: ctx.runId || undefined,
+      branchId: ctx.branchId || undefined,
+      chatId: ctx.chatId || undefined,
+      step: ctx.step || "agents_sdk_execution",
+      model: payload.model || "unknown",
+      systemPrompt: payload.systemPrompt || undefined,
+      messagesJson: Array.isArray(payload.messagesJson) ? payload.messagesJson : [],
+      response: payload.response || undefined,
+      inputTokens: payload.inputTokens,
+      outputTokens: payload.outputTokens,
+      durationMs: payload.durationMs,
+    }),
+  }).catch(() => {});
+}
+
+function getProjectRagSettings(project) {
+  const preferences = isRecord(project?.projectMemory?.preferencesJson)
+    ? project.projectMemory.preferencesJson
+    : {};
+  const ragSearch = isRecord(preferences.ragSearch) ? preferences.ragSearch : {};
+
+  return {
+    postProcessingEnabled: ragSearch.postProcessingEnabled !== false,
+    topKBefore: Number.isFinite(Number(ragSearch.topKBefore)) ? Number(ragSearch.topKBefore) : null,
+    topKAfter: Number.isFinite(Number(ragSearch.topKAfter)) ? Number(ragSearch.topKAfter) : null,
+    similarityThreshold: Number.isFinite(Number(ragSearch.similarityThreshold))
+      ? Number(ragSearch.similarityThreshold)
+      : null,
+  };
 }
 
 function extractApiSettings(project) {
@@ -193,7 +320,8 @@ function createSdkMcpServer(server) {
   throw new Error(`Unsupported MCP transport for Agents SDK: ${server.transport}`);
 }
 
-function buildLaneInstructions(lane) {
+function buildLaneInstructions(preparation) {
+  const lane = preparation?.lane || "";
   const normalizedLane = normalizeLane(lane);
   const common = [
     "You are the execution runtime for a project assistant.",
@@ -227,6 +355,16 @@ function buildLaneInstructions(lane) {
     );
   }
 
+  if (shouldForceRagFirst(preparation)) {
+    common.push(
+      "For this request, RAG search is mandatory as the first lookup step.",
+      "Before any further analysis, filesystem inspection, or other searches, call system-rag/rag_search.",
+      "Use the user's request as the basis for the rag_search query and inspect the results first.",
+      "If RAG results are relevant, ground the answer or next tool calls in them.",
+      "Only if RAG is insufficient may you continue with filesystem tools, other MCP tools, or web access."
+    );
+  }
+
   return common.join("\n");
 }
 
@@ -239,6 +377,20 @@ function buildAgentInput(messages) {
   return summary.recentMessages.map((item) =>
     `${item.role === "assistant" ? "assistant" : "user"}: ${item.contentText}`
   ).join("\n\n");
+}
+
+function buildRetryInput(messages, reason) {
+  const base = buildAgentInput(messages);
+  const retryReason = cleanSingleLine(reason || "", 300);
+  return [
+    base,
+    "",
+    "SYSTEM VALIDATION:",
+    retryReason || "The previous attempt was invalid.",
+    "Retry the task.",
+    "You must call server=system-rag tool=rag_search before producing the final answer.",
+    "If rag_search returns weak or irrelevant matches, say that the search returned low-quality results and show the best matches briefly.",
+  ].join("\n");
 }
 
 function summarizeNewItems(items = []) {
@@ -260,6 +412,85 @@ function summarizeNewItems(items = []) {
     toolNames,
     itemCount: list.length,
   };
+}
+
+function summarizeSdkToolItems(items = []) {
+  return (Array.isArray(items) ? items : []).slice(0, 12).map((item) => {
+    const raw = isRecord(item?.rawItem) ? item.rawItem : {};
+    const structuredContent = raw.structuredContent !== undefined
+      ? raw.structuredContent
+      : item?.structuredContent;
+
+    return {
+      type: cleanSingleLine(item?.type || raw?.type || "", 80),
+      name: cleanSingleLine(
+        item?.name
+        || item?.toolName
+        || raw?.name
+        || raw?.tool_name
+        || raw?.toolName
+        || "",
+        160,
+      ),
+      arguments: trimJsonValue(
+        item?.arguments
+        || raw?.arguments
+        || raw?.args
+        || raw?.input
+        || {},
+      ),
+      structuredContent: trimJsonValue(structuredContent),
+      contentPreview: cleanSingleLine(
+        Array.isArray(raw?.content)
+          ? raw.content.map((entry) => entry?.text || "").join("\n")
+          : item?.text || raw?.text || raw?.output_text || "",
+        500,
+      ),
+    };
+  });
+}
+
+function logAgentsSdkExecution(ctx, project, preparation, result, itemsSummary, toolItems) {
+  const latestUserMessage = preparation?.messages?.latestUserMessage || "";
+  const ragSettings = getProjectRagSettings(project);
+  const responseText = JSON.stringify({
+    lane: result?.lane || preparation?.lane || "general",
+    status: result?.status || "unknown",
+    latestUserMessage,
+    ragSearch: ragSettings,
+    usedSources: result?.usedSources || [],
+    usedTools: result?.usedTools || [],
+    itemTypes: itemsSummary?.itemTypes || [],
+    itemCount: itemsSummary?.itemCount || 0,
+    toolItems,
+    finalText: String(result?.finalText || "").slice(0, 4000),
+    rawSdkResult: trimJsonValue(result?.rawSdkResult || {}),
+  });
+
+  logPrompt({
+    projectId: project?.id || "",
+    runId: ctx?.runId || "",
+    branchId: ctx?.branchId || "",
+    chatId: ctx?.chatId || "",
+    step: "agents_sdk_execution",
+  }, {
+    model: ctx?.model || project?.defaultModel || "unknown",
+    systemPrompt: "Agents SDK execution audit log",
+    messagesJson: [
+      {
+        role: "system",
+        lane: result?.lane || preparation?.lane || "general",
+        latestUserMessage,
+        ragSearch: ragSettings,
+        usedSources: result?.usedSources || [],
+        usedTools: result?.usedTools || [],
+        itemTypes: itemsSummary?.itemTypes || [],
+        itemCount: itemsSummary?.itemCount || 0,
+        toolItems,
+      },
+    ],
+    response: responseText,
+  });
 }
 
 function extractArtifactPaths(text) {
@@ -333,7 +564,7 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
 
     const agent = new Agent({
       name: `Project ${preparation.lane || "general"} agent`,
-      instructions: buildLaneInstructions(preparation.lane),
+      instructions: buildLaneInstructions(preparation),
       model: modelName,
       mcpServers: mcpManager.active,
       mcpConfig: {
@@ -342,7 +573,7 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
       },
     });
 
-    const result = await run(agent, buildAgentInput(messages), {
+    const executeRun = async (inputText) => run(agent, inputText, {
       modelProvider: providerClient,
       maxTurns: 12,
       workflowName: `lane:${preparation.lane || "general"}`,
@@ -353,20 +584,33 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
       },
     });
 
-    const finalText = String(result?.finalOutput || "").trim();
-    const itemsSummary = summarizeNewItems(result?.newItems || []);
-    const artifactPaths = extractArtifactPaths(finalText);
-    const usedSources = uniqueStrings([
-      ...inferDefaultSourceForLane(preparation.lane),
-      ...itemsSummary.toolNames.map((name) => {
-        if (name.startsWith("system-rag")) return "rag";
-        if (name.startsWith("system-browser")) return "web";
-        if (name.startsWith("filesystem")) return "filesystem";
-        return "";
-      }),
-    ]);
+    let result = await executeRun(buildAgentInput(messages));
+    let itemsSummary = summarizeNewItems(result?.newItems || []);
+    let toolItems = summarizeSdkToolItems(result?.newItems || []);
 
-    return {
+    const ragSearchRequired = shouldForceRagFirst(preparation);
+    const missingRequiredRagSearch = ragSearchRequired
+      && !hasToolCall(itemsSummary.toolNames, "system-rag__rag_search");
+
+    if (missingRequiredRagSearch) {
+      result = await executeRun(buildRetryInput(
+        messages,
+        "Previous attempt answered without the mandatory RAG lookup.",
+      ));
+      itemsSummary = summarizeNewItems(result?.newItems || []);
+      toolItems = summarizeSdkToolItems(result?.newItems || []);
+    }
+
+    const finalText = String(result?.finalOutput || "").trim();
+    const artifactPaths = extractArtifactPaths(finalText);
+    const usedSources = uniqueStrings(itemsSummary.toolNames.map((name) => {
+      if (name.startsWith("system-rag")) return "rag";
+      if (name.startsWith("system-browser")) return "web";
+      if (name.startsWith("filesystem")) return "filesystem";
+      return "";
+    }));
+
+    const sdkResult = {
       ok: true,
       status: "completed",
       lane: preparation.lane,
@@ -386,8 +630,17 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
         preparation,
       },
     };
+
+    logAgentsSdkExecution({
+      runId: workerRun?.id || "",
+      branchId: workerRun?.branchId || "",
+      chatId: workerRun?.chatId || "",
+      model: modelName,
+    }, project, preparation, sdkResult, itemsSummary, toolItems);
+
+    return sdkResult;
   } catch (error) {
-    return {
+    const failedResult = {
       ok: false,
       status: "failed",
       lane: preparation.lane,
@@ -403,6 +656,15 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
         preparation,
       },
     };
+
+    logAgentsSdkExecution({
+      runId: workerRun?.id || "",
+      branchId: workerRun?.branchId || "",
+      chatId: workerRun?.chatId || "",
+      model: modelName,
+    }, project, preparation, failedResult, { itemTypes: [], toolNames: [], itemCount: 0 }, []);
+
+    return failedResult;
   } finally {
     await mcpManager.close().catch(() => undefined);
     await providerClient?.close?.().catch(() => undefined);

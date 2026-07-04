@@ -371,11 +371,32 @@ function summarizeToolResult(result) {
   return String(blocks.join("\n\n") || "No MCP tool output returned.");
 }
 
-async function callToolForProject(project, serverName, toolName, args) {
+function injectRuntimeContextArgs(serverName, toolName, args, context) {
+  const normalizedArgs = isRecord(args) ? { ...args } : {};
+  const runtime = isRecord(context) ? context : {};
+
+  if (serverName === "system-rag" && toolName === "rag_search") {
+    if (typeof runtime.runId === "string" && runtime.runId.trim()) {
+      normalizedArgs.runId = runtime.runId.trim();
+    }
+    if (typeof runtime.branchId === "string" && runtime.branchId.trim()) {
+      normalizedArgs.branchId = runtime.branchId.trim();
+    }
+    if (typeof runtime.chatId === "string" && runtime.chatId.trim()) {
+      normalizedArgs.chatId = runtime.chatId.trim();
+    }
+  }
+
+  return normalizedArgs;
+}
+
+async function callToolForProject(project, serverName, toolName, args, context) {
   const server = getAllMcpServers(project).find((item) => item.name === serverName);
   if (!server) {
     throw new Error(`Configured MCP server not found: ${serverName}`);
   }
+
+  const toolArgs = injectRuntimeContextArgs(serverName, toolName, args, context);
 
   return await withMcpClient(server, async (client) => {
     const toolsResult = await withTimeout(
@@ -402,7 +423,7 @@ async function callToolForProject(project, serverName, toolName, args) {
     const result = await withTimeout(
       client.callTool({
         name: toolName,
-        arguments: isRecord(args) ? args : {},
+        arguments: toolArgs,
       }),
       effectiveTimeout,
       `MCP callTool timed out for ${server.name}/${toolName}`
@@ -412,7 +433,7 @@ async function callToolForProject(project, serverName, toolName, args) {
       serverName: server.name,
       serverTarget: describeServerTarget(server),
       toolName,
-      args: isRecord(args) ? args : {},
+      args: toolArgs,
       annotations: toolDefinition.annotations || {},
       result,
       resultSummary: summarizeToolResult(result),

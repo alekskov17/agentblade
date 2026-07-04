@@ -36,6 +36,36 @@ export interface SearchRow {
   distance: number;
 }
 
+type RagSearchMeta = {
+  postProcessingEnabled: boolean;
+  topKBefore: number;
+  topKAfter: number;
+  similarityThreshold: number;
+  fetchedCount: number;
+  thresholdPassedCount: number;
+  thresholdFilteredCount: number;
+  heuristicFilteredCount: number;
+  dedupedCount: number;
+  finalCount: number;
+};
+
+type RagSearchDefaults = {
+  postProcessingEnabled: boolean;
+  topKBefore: number;
+  topKAfter: number;
+  similarityThreshold: number;
+};
+
+type RankedSearchRow = SearchRow & {
+  heuristicScore: number;
+  heuristicSignals: {
+    queryTermMatches: number;
+    fileNameMatches: number;
+    pathMention: boolean;
+    exactQueryMatch: boolean;
+  };
+};
+
 const RAG_IGNORED_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', '.next', '.turbo', 'coverage', 'vendor',
 ]);
@@ -485,6 +515,9 @@ export class RagService {
       projectId,
       query: dto.query,
       limit: dto.limit,
+      topKBefore: dto.topKBefore,
+      topKAfter: dto.topKAfter,
+      similarityThreshold: dto.similarityThreshold,
     });
   }
 
@@ -885,7 +918,13 @@ export class RagService {
   }
 
   async search(dto: RagSearchDto) {
-    const limit = dto.limit ?? 10;
+    const defaults = await this.getRagSearchDefaults(dto.projectId);
+    const postProcessingEnabled = defaults.postProcessingEnabled;
+    const topKAfter = dto.topKAfter ?? dto.limit ?? defaults.topKAfter;
+    const topKBefore = postProcessingEnabled
+      ? Math.max(topKAfter, Math.min(dto.topKBefore ?? defaults.topKBefore, 100))
+      : topKAfter;
+    const similarityThreshold = dto.similarityThreshold ?? defaults.similarityThreshold;
     const [queryVector] = await this.embeddingProvider.embed([dto.query]);
     const vectorLiteral = this.toVectorLiteral(queryVector);
 
@@ -909,10 +948,41 @@ export class RagService {
       `,
       vectorLiteral,
       dto.projectId,
-      limit,
+      topKBefore,
     );
 
-    return { items: this.dedupeOverlapping(rows) };
+    const thresholdPassed = postProcessingEnabled
+      ? rows.filter((row) => Number(row.distance) <= similarityThreshold)
+      : rows;
+    const thresholdFilteredCount = postProcessingEnabled ? rows.length - thresholdPassed.length : 0;
+    const reranked = postProcessingEnabled
+      ? this.rankByHeuristics(dto.query, thresholdPassed, similarityThreshold)
+      : [];
+    const heuristicallyFiltered = postProcessingEnabled
+      ? reranked.filter((row) => this.passesHeuristicFilter(row, similarityThreshold))
+      : thresholdPassed;
+    const heuristicFilteredCount = postProcessingEnabled ? reranked.length - heuristicallyFiltered.length : 0;
+    const deduped = this.dedupeOverlapping(heuristicallyFiltered);
+    const items = deduped.slice(0, topKAfter);
+
+    const result = {
+      items,
+      meta: {
+        postProcessingEnabled,
+        topKBefore,
+        topKAfter,
+        similarityThreshold,
+        fetchedCount: rows.length,
+        thresholdPassedCount: thresholdPassed.length,
+        thresholdFilteredCount,
+        heuristicFilteredCount,
+        dedupedCount: deduped.length,
+        finalCount: items.length,
+      } satisfies RagSearchMeta,
+    };
+
+    await this.logRagSearch(dto, result);
+    return result;
   }
 
   /**
@@ -920,7 +990,7 @@ export class RagService {
    * chunk from the same file — cheap stand-in for a reranking model until
    * there's evidence a real one is needed.
    */
-  private dedupeOverlapping(rows: SearchRow[]): SearchRow[] {
+  private dedupeOverlapping<T extends SearchRow>(rows: T[]): T[] {
     const kept: SearchRow[] = [];
     const rangesByPath = new Map<string, Array<[number, number]>>();
 
@@ -937,7 +1007,171 @@ export class RagService {
       kept.push(row);
     }
 
-    return kept;
+    return kept as T[];
+  }
+
+  private rankByHeuristics(
+    query: string,
+    rows: SearchRow[],
+    similarityThreshold: number,
+  ): RankedSearchRow[] {
+    const terms = this.tokenizeSearchQuery(query);
+    const normalizedQuery = query.trim().toLowerCase();
+    const thresholdBase = similarityThreshold > 0 ? similarityThreshold : 1;
+
+    return rows
+      .map((row) => {
+        const lowerPath = row.path.toLowerCase();
+        const lowerContent = row.content.toLowerCase();
+        const queryTermMatches = terms.reduce((count, term) =>
+          count + (lowerContent.includes(term) ? 1 : 0), 0,
+        );
+        const fileNameMatches = terms.reduce((count, term) =>
+          count + (lowerPath.includes(term) ? 1 : 0), 0,
+        );
+        const pathMention = normalizedQuery.length >= 3 && lowerPath.includes(normalizedQuery);
+        const exactQueryMatch =
+          normalizedQuery.length >= 4 && normalizedQuery.length <= 160
+            ? lowerContent.includes(normalizedQuery)
+            : false;
+        const distanceWeight = Math.max(0, 1 - (Number(row.distance) / thresholdBase));
+
+        const heuristicScore =
+          distanceWeight * 100
+          + queryTermMatches * 6
+          + fileNameMatches * 10
+          + (pathMention ? 18 : 0)
+          + (exactQueryMatch ? 16 : 0)
+          + (row.symbolName ? 2 : 0)
+          - (row.content.trim().length < 80 ? 4 : 0);
+
+        return {
+          ...row,
+          heuristicScore,
+          heuristicSignals: {
+            queryTermMatches,
+            fileNameMatches,
+            pathMention,
+            exactQueryMatch,
+          },
+        };
+      })
+      .sort((a, b) =>
+        b.heuristicScore - a.heuristicScore
+        || a.distance - b.distance
+        || a.path.localeCompare(b.path),
+      );
+  }
+
+  private passesHeuristicFilter(row: RankedSearchRow, similarityThreshold: number): boolean {
+    const veryStrongVectorMatch = Number(row.distance) <= Math.min(similarityThreshold * 0.6, 0.2);
+    if (veryStrongVectorMatch) {
+      return true;
+    }
+
+    const signalCount =
+      row.heuristicSignals.queryTermMatches
+      + row.heuristicSignals.fileNameMatches
+      + (row.heuristicSignals.pathMention ? 1 : 0)
+      + (row.heuristicSignals.exactQueryMatch ? 1 : 0);
+
+    return signalCount > 0;
+  }
+
+  private tokenizeSearchQuery(query: string): string[] {
+    return Array.from(new Set(
+      query
+        .toLowerCase()
+        .split(/[^a-zа-я0-9_./-]+/i)
+        .map((term) => term.trim())
+        .filter((term) => term.length >= 2),
+    ));
+  }
+
+  private async getRagSearchDefaults(projectId: string): Promise<RagSearchDefaults> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: {
+        projectMemory: {
+          select: { preferencesJson: true },
+        },
+      },
+    });
+
+    const preferences = (project?.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+    const ragSearch = this.asRecord(preferences.ragSearch);
+    const postProcessingEnabled =
+      typeof ragSearch.postProcessingEnabled === 'boolean'
+        ? ragSearch.postProcessingEnabled
+        : true;
+
+    const topKAfter = this.readFiniteNumber(
+      ragSearch.topKAfter,
+      Number(process.env.RAG_SEARCH_TOP_K_AFTER || 10),
+    );
+    const envTopKBefore = Number(process.env.RAG_SEARCH_TOP_K_BEFORE || Math.max(topKAfter * 4, 20));
+    const topKBefore = this.readFiniteNumber(ragSearch.topKBefore, envTopKBefore);
+    const similarityThreshold = this.readFiniteNumber(
+      ragSearch.similarityThreshold,
+      Number(process.env.RAG_SEARCH_MAX_DISTANCE || 0.45),
+    );
+
+    return {
+      postProcessingEnabled,
+      topKBefore: Math.max(topKAfter, Math.min(topKBefore, 100)),
+      topKAfter: Math.min(Math.max(topKAfter, 1), 50),
+      similarityThreshold: Math.min(Math.max(similarityThreshold, 0), 2),
+    };
+  }
+
+  private async logRagSearch(
+    dto: Pick<RagSearchDto, 'projectId' | 'runId' | 'branchId' | 'chatId' | 'query'>,
+    result: { items: SearchRow[]; meta: RagSearchMeta },
+  ) {
+    const selectedItems = result.items.map((item) => ({
+      id: item.id,
+      path: item.path,
+      startLine: item.startLine,
+      endLine: item.endLine,
+      distance: Number(item.distance),
+    }));
+
+    await this.prisma.promptLog.create({
+      data: {
+        projectId: dto.projectId,
+        runId: dto.runId || null,
+        branchId: dto.branchId || null,
+        chatId: dto.chatId || null,
+        step: 'rag_search',
+        model: this.embeddingProvider.name,
+        systemPrompt: 'RAG retrieval audit log',
+        messagesJson: [
+          {
+            role: 'system',
+            query: dto.query,
+            runId: dto.runId || null,
+            branchId: dto.branchId || null,
+            chatId: dto.chatId || null,
+            retrieval: result.meta,
+            selectedItems,
+          },
+        ] as Prisma.InputJsonValue,
+        response: JSON.stringify({
+          query: dto.query,
+          runId: dto.runId || null,
+          branchId: dto.branchId || null,
+          chatId: dto.chatId || null,
+          meta: result.meta,
+          selectedItems,
+        }),
+        durationMs: null,
+      },
+    }).catch(() => undefined);
+  }
+
+  private readFiniteNumber(value: unknown, fallback: number): number {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
   }
 
   private async getDefaultExternalSource(projectId: string) {

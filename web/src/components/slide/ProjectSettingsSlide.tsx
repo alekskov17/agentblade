@@ -13,10 +13,15 @@ export function ProjectSettingsSlide() {
   const { mutateAsync: saveSettings, isPending } = useSaveProjectSettings(selectedProjectId);
 
   const apiSettings = (project?.projectMemory?.preferencesJson as Record<string, unknown> | undefined)?.apiSettings as Record<string, string> ?? {};
+  const ragSearch = (project?.projectMemory?.preferencesJson as Record<string, unknown> | undefined)?.ragSearch as Record<string, unknown> ?? {};
 
   const [model, setModel] = useState(project?.defaultModel ?? "gpt-4.1-mini");
   const [provider, setProvider] = useState(String(apiSettings.provider ?? "openai"));
   const [apiKey, setApiKey] = useState(String(apiSettings.apiKey ?? ""));
+  const [ragPostProcessingEnabled, setRagPostProcessingEnabled] = useState(ragSearch.postProcessingEnabled !== false);
+  const [ragTopKBefore, setRagTopKBefore] = useState(String(ragSearch.topKBefore ?? 20));
+  const [ragTopKAfter, setRagTopKAfter] = useState(String(ragSearch.topKAfter ?? 10));
+  const [ragSimilarityThreshold, setRagSimilarityThreshold] = useState(String(ragSearch.similarityThreshold ?? 0.45));
 
   if (!project) return <div style={{ padding: 16 }} className="hint">Проект не выбран.</div>;
 
@@ -24,13 +29,21 @@ export function ProjectSettingsSlide() {
     setModel(project.defaultModel ?? "gpt-4.1-mini");
     setProvider(String(apiSettings.provider ?? "openai"));
     setApiKey(String(apiSettings.apiKey ?? ""));
-  }, [project.id, project.defaultModel, apiSettings.provider, apiSettings.apiKey]);
+    setRagPostProcessingEnabled(ragSearch.postProcessingEnabled !== false);
+    setRagTopKBefore(String(ragSearch.topKBefore ?? 20));
+    setRagTopKAfter(String(ragSearch.topKAfter ?? 10));
+    setRagSimilarityThreshold(String(ragSearch.similarityThreshold ?? 0.45));
+  }, [project.id, project.defaultModel, apiSettings.provider, apiSettings.apiKey, ragSearch.postProcessingEnabled, ragSearch.topKBefore, ragSearch.topKAfter, ragSearch.similarityThreshold]);
 
   const save = async () => {
     await saveSettings({
       defaultModel: model,
       apiProvider: provider,
       apiKey,
+      ragPostProcessingEnabled,
+      ragTopKBefore: Number(ragTopKBefore),
+      ragTopKAfter: Number(ragTopKAfter),
+      ragSimilarityThreshold: Number(ragSimilarityThreshold),
     });
     closeSlidePanel();
   };
@@ -80,6 +93,62 @@ export function ProjectSettingsSlide() {
           <div className="kv-row"><div className="kv-label">Name</div><div className="kv-value">{project.name}</div></div>
           <div className="kv-row"><div className="kv-label">Slug</div><div className="kv-value">{project.slug}</div></div>
           <div className="kv-row"><div className="kv-label">Policy</div><div className="kv-value">{project.policyMode}</div></div>
+        </div>
+      </div>
+
+      <div className="mini-card">
+        <div className="item-title">RAG Search</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={ragPostProcessingEnabled}
+              onChange={(e) => setRagPostProcessingEnabled(e.target.checked)}
+            />
+            <span className="section-title" style={{ margin: 0 }}>Use Threshold + Heuristic Filtering</span>
+          </label>
+          <div className="hint" style={{ marginTop: -4 }}>
+            Включено: используется threshold, heuristic и схема top-K before/after. Выключено: только raw vector top-K без фильтрации.
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Top-K Before</div>
+            <input
+              className="field"
+              type="number"
+              min={1}
+              max={100}
+              value={ragTopKBefore}
+              onChange={(e) => setRagTopKBefore(e.target.value)}
+              disabled={!ragPostProcessingEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Top-K After</div>
+            <input
+              className="field"
+              type="number"
+              min={1}
+              max={50}
+              value={ragTopKAfter}
+              onChange={(e) => setRagTopKAfter(e.target.value)}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Similarity Threshold</div>
+            <input
+              className="field"
+              type="number"
+              min={0}
+              max={2}
+              step="0.01"
+              value={ragSimilarityThreshold}
+              onChange={(e) => setRagSimilarityThreshold(e.target.value)}
+              disabled={!ragPostProcessingEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
         </div>
       </div>
 

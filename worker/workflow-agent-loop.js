@@ -54,6 +54,40 @@ function buildToolCatalogText(tools) {
   }).join("\n\n");
 }
 
+function hasRagTool(tools) {
+  return (Array.isArray(tools) ? tools : []).some((tool) =>
+    String(tool?.serverName || "").trim() === "system-rag"
+    && String(tool?.toolName || "").trim() === "rag_search"
+  );
+}
+
+function looksLikeExplicitWebRequest(text) {
+  const value = String(text || "").trim().toLowerCase();
+  if (!value) return false;
+  return (
+    /https?:\/\//i.test(value)
+    || /\b(url|website|site|web)\b/i.test(value)
+    || /\bинтернет\b/i.test(value)
+    || /\bв интернете\b/i.test(value)
+    || /\bна сайте\b/i.test(value)
+  );
+}
+
+function looksLikeRagFirstIntent(text) {
+  const value = String(text || "").trim().toLowerCase();
+  if (!value) return false;
+  return (
+    /\b(найди|найти|посмотри|смотри|проверь|проверить|поищи|поиск|search|find|look|check|inspect|show)\b/i.test(value)
+    || /\b(где|что в файле|что в проекте|по проекту|по коду|в коде|в проекте|в документации)\b/i.test(value)
+  );
+}
+
+function shouldForceRagFirst(taskText, tools) {
+  if (!hasRagTool(tools)) return false;
+  if (!looksLikeRagFirstIntent(taskText)) return false;
+  return !looksLikeExplicitWebRequest(taskText);
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI Responses API
 // ---------------------------------------------------------------------------
@@ -149,7 +183,15 @@ function parseTaskComplete(text) {
 // Reasoning phase — model thinks step by step before acting
 // ---------------------------------------------------------------------------
 
-async function buildReasoning(apiKey, { model, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx }) {
+async function buildReasoning(apiKey, {
+  model,
+  instructions,
+  taskText,
+  toolCatalogText,
+  maxOutputTokens,
+  _logCtx,
+  forceRagFirst = false,
+}) {
   const reasoningPrompt = [
     "You are an agent that completes tasks by calling tools one at a time.",
     "",
@@ -161,6 +203,12 @@ async function buildReasoning(apiKey, { model, instructions, taskText, toolCatal
     "",
     "CRITICAL RULE: You are an executor, not an advisor. NEVER describe how to call an API, never tell the user to run commands, never explain what tools could be used.",
     "If the task requires information (a list of servers, containers, files, etc.), you MUST call the appropriate tool to get that data. Always act, never instruct.",
+    ...(forceRagFirst
+      ? [
+          "MANDATORY for this task: first call server=system-rag tool=rag_search before any other lookup or analysis step.",
+          "Only after inspecting rag_search results may you continue with filesystem, other MCP tools, or web tools.",
+        ]
+      : []),
     "",
     "INSTRUCTIONS: Think step by step. Output a REASONING block that covers:",
     "1. What the task requires (all output files, content to fetch, etc.)",
@@ -234,11 +282,12 @@ async function runAgentLoop({
       : String(m.content || ""))
     .join("\n")
     .trim() || "Execute the task.";
+  const forceRagFirst = shouldForceRagFirst(taskText, tools);
 
   // ── Turn 1: Reasoning ────────────────────────────────────────────────────
   emit("⚙ Планирую шаги выполнения...");
   const reasoningText = await buildReasoning(apiKey, {
-    model, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx,
+    model, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx, forceRagFirst,
   });
 
   // Build the conversation — accumulates across all turns
@@ -270,6 +319,12 @@ async function runAgentLoop({
       "  • For file writes use server=filesystem tool=write_file.",
       "  • Do NOT repeat a failed tool with the same args.",
       "  • Call one tool per response.",
+      ...(forceRagFirst
+        ? [
+            "  • FIRST lookup step for this task MUST be server=system-rag tool=rag_search.",
+            "  • Only after a rag_search result may you use other lookup tools or produce the final analysis.",
+          ]
+        : []),
     ].join("\n")),
   ];
 
@@ -322,7 +377,11 @@ async function runAgentLoop({
     let resultText;
     let ok = true;
     try {
-      const outcome = await callToolForProject(project, toolCall.server, toolCall.tool, toolCall.args);
+      const outcome = await callToolForProject(project, toolCall.server, toolCall.tool, toolCall.args, {
+        runId: _logCtx?.runId,
+        branchId: _logCtx?.branchId,
+        chatId: _logCtx?.chatId,
+      });
       resultText = outcome.resultSummary || JSON.stringify(outcome);
       ok = !outcome.result?.isError;
     } catch (err) {

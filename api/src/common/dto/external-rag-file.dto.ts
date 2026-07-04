@@ -43,4 +43,24 @@ export class ExternalRagProjectSearchDto {
   @Min(1)
   @Max(50)
   limit?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  topKBefore?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  topKAfter?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @Min(0)
+  @Max(2)
+  similarityThreshold?: number;
 }

@@ -1835,10 +1835,66 @@ function summarizeJsonSchema(schema) {
   });
 }
 
-function buildMcpToolPlannerInstructions(run, project, tools) {
+function messagesToPlannerText(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter((item) => item && item.role === "user")
+    .map((item) => cleanSingleLine(item.contentText || item.content || "", 1200))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function plannerHasRagTool(tools) {
+  return (Array.isArray(tools) ? tools : []).some((tool) =>
+    cleanSingleLine(tool?.serverName || "", 120) === "system-rag"
+    && cleanSingleLine(tool?.toolName || "", 120) === "rag_search"
+  );
+}
+
+function plannerLooksLikeExplicitWebRequest(text) {
+  const value = cleanSingleLine(text || "", 1200).toLowerCase();
+  if (!value) {
+    return false;
+  }
+
+  return (
+    /https?:\/\//i.test(value)
+    || /\b(url|website|site|web)\b/i.test(value)
+    || /\bинтернет\b/i.test(value)
+    || /\bв интернете\b/i.test(value)
+    || /\bна сайте\b/i.test(value)
+  );
+}
+
+function plannerLooksLikeRagFirstIntent(text) {
+  const value = cleanSingleLine(text || "", 1200).toLowerCase();
+  if (!value) {
+    return false;
+  }
+
+  return (
+    /\b(найди|найти|посмотри|смотри|проверь|проверить|поищи|поиск|search|find|look|check|inspect|show)\b/i.test(value)
+    || /\b(где|что в файле|что в проекте|по проекту|по коду|в коде|в проекте|в документации)\b/i.test(value)
+  );
+}
+
+function shouldPlannerForceRagFirst(messages, tools) {
+  const text = messagesToPlannerText(messages);
+  if (!plannerHasRagTool(tools)) {
+    return false;
+  }
+
+  if (!plannerLooksLikeRagFirstIntent(text)) {
+    return false;
+  }
+
+  return !plannerLooksLikeExplicitWebRequest(text);
+}
+
+function buildMcpToolPlannerInstructions(run, project, tools, messages = []) {
   const nowIso = new Date().toISOString();
   const in5min = new Date(Date.now() + 5 * 60 * 1000).toISOString();
   const in1h = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const forceRagFirst = shouldPlannerForceRagFirst(messages, tools);
   const parts = [
     "You are selecting whether an MCP tool must be used before answering the user.",
     "Choose at most one MCP tool call.",
@@ -1851,6 +1907,9 @@ function buildMcpToolPlannerInstructions(run, project, tools) {
     + "  - User asks to LIST files, folders, or directories → MUST call list_directory (server=filesystem). Never answer from memory.\n"
     + "  - User asks to READ a file's content → MUST call read_text_file (server=filesystem). Never guess the content.\n"
     + "  - User asks to SEARCH files → MUST call search_files (server=filesystem).\n"
+    + (forceRagFirst
+      ? "  - For this request, before any other lookup or analysis step, MUST call server=system-rag tool=rag_search. Only after that may later steps use filesystem, web, or other tools.\n"
+      : "")
     + "  - User asks about scheduled jobs (list, what's scheduled) → MUST call list_scheduled_jobs.\n"
     + "  - User asks to SEARCH the internet, find current news/prices/events, or says 'найди в интернете'/'поищи'/'search the web' → MUST call web_search.\n"
     + "  - User gives a URL and asks to READ/OPEN it → MUST call browser_open.\n"
@@ -2015,7 +2074,7 @@ async function maybeExecuteMcpTool(run, messages, project, apiKey) {
   const plannerReply = await requestOpenAIResponse({
     model: run.model || project.defaultModel || "gpt-4.1-mini",
     apiKey,
-    instructions: buildMcpToolPlannerInstructions(run, project, toolCatalog),
+    instructions: buildMcpToolPlannerInstructions(run, project, toolCatalog, messages),
     input: buildInputMessages(messages),
     maxOutputTokens: 500,
     _logCtx: { projectId: run.projectId, runId: run.id, branchId: run.branchId, chatId: run.chatId, step: "mcp_planner" },
@@ -2043,7 +2102,11 @@ async function maybeExecuteMcpTool(run, messages, project, apiKey) {
 
   try {
     reportActivity(run.id, `⚙ ${toolCall.tool}...`);
-    const toolOutcome = await callToolForProject(project, toolCall.server, toolCall.tool, toolCall.arguments);
+    const toolOutcome = await callToolForProject(project, toolCall.server, toolCall.tool, toolCall.arguments, {
+      runId: run.id,
+      branchId: run.branchId,
+      chatId: run.chatId,
+    });
     return {
       toolCatalog,
       extraContextBlocks: [

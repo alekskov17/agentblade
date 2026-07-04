@@ -3,15 +3,18 @@ import { useProjects } from "@/hooks/useProjects";
 import { usePromptLogs, type PromptLogSummary } from "@/hooks/usePromptLogs";
 import { PromptLogDetailSlide } from "@/components/slide/PromptLogDetailSlide";
 
-const STEPS = ["", "main_agent", "mcp_planner", "agent_loop_reasoning", "agent_loop_execute", "workflow_agent_loop", "workflow_subagent", "validation"];
+const STEPS = ["", "llm_router", "agents_sdk_execution", "main_agent", "mcp_planner", "agent_loop_reasoning", "agent_loop_execute", "workflow_agent_loop", "workflow_subagent", "validation", "rag_search"];
 
 const STEP_COLORS: Record<string, string> = {
   main_agent: "#6366f1",
+  llm_router: "#2563eb",
+  agents_sdk_execution: "#0f766e",
   mcp_planner: "#f59e0b",
   agent_loop_reasoning: "#10b981",
   validation: "#ef4444",
   workflow_subagent: "#8b5cf6",
   workflow_agent_loop: "#3b82f6",
+  rag_search: "#0ea5e9",
 };
 
 function stepColor(step: string) {

@@ -30,6 +30,12 @@ export interface ProjectMemory {
   preferencesJson?: {
     workingRules?: string;
     responseStyle?: string;
+    ragSearch?: {
+      postProcessingEnabled?: boolean;
+      topKBefore?: number;
+      topKAfter?: number;
+      similarityThreshold?: number;
+    };
     mcpServers?: McpServer[];
     mcpServersManual?: McpServer[];
     mcpServersGenerated?: McpServer[];

@@ -406,6 +406,17 @@ export class ProjectsService {
         ...(input.apiProvider !== undefined ? { provider: input.apiProvider } : {}),
         ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
       },
+      ragSearch: {
+        ...((currentPreferences.ragSearch ?? {}) as Record<string, unknown>),
+        ...(input.ragTopKBefore !== undefined ? { topKBefore: input.ragTopKBefore } : {}),
+        ...(input.ragTopKAfter !== undefined ? { topKAfter: input.ragTopKAfter } : {}),
+        ...(input.ragSimilarityThreshold !== undefined
+          ? { similarityThreshold: input.ragSimilarityThreshold }
+          : {}),
+        ...(input.ragPostProcessingEnabled !== undefined
+          ? { postProcessingEnabled: input.ragPostProcessingEnabled }
+          : {}),
+      },
       mcpAdapterIds: currentAdapterIds,
       mcpServersManual: currentMcpServers,
     };

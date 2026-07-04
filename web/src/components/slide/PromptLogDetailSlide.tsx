@@ -7,6 +7,7 @@ const STEP_COLORS: Record<string, string> = {
   validation: "#ef4444",
   workflow_subagent: "#8b5cf6",
   workflow_agent_loop: "#3b82f6",
+  rag_search: "#0ea5e9",
 };
 
 function stepColor(step: string) {
@@ -46,12 +47,52 @@ function renderMessage(msg: unknown, i: number) {
   );
 }
 
+type RagSearchMeta = {
+  postProcessingEnabled?: boolean;
+  topKBefore?: number;
+  topKAfter?: number;
+  similarityThreshold?: number;
+  fetchedCount?: number;
+  thresholdPassedCount?: number;
+  thresholdFilteredCount?: number;
+  heuristicFilteredCount?: number;
+  dedupedCount?: number;
+  finalCount?: number;
+};
+
+type RagSearchItem = {
+  id?: string;
+  path?: string;
+  startLine?: number;
+  endLine?: number;
+  distance?: number;
+};
+
+function parseRagResponse(response: string | null): { meta?: RagSearchMeta; selectedItems?: RagSearchItem[] } | null {
+  if (!response) return null;
+  try {
+    const parsed = JSON.parse(response) as { meta?: RagSearchMeta; selectedItems?: RagSearchItem[] };
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function fmtNumber(value: number | undefined, fractionDigits = 2) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toFixed(fractionDigits);
+}
+
 export function PromptLogDetailSlide({ payload }: { payload: Record<string, unknown> }) {
   const logId = payload.logId as string | undefined;
   const { data: log, isLoading } = usePromptLog(logId ?? null);
 
   if (isLoading) return <div style={{ padding: 20 }} className="hint">Загрузка…</div>;
   if (!log) return <div style={{ padding: 20 }} className="hint">Лог не найден.</div>;
+
+  const ragData = log.step === "rag_search" ? parseRagResponse(log.response) : null;
+  const ragMeta = ragData?.meta;
+  const ragItems = ragData?.selectedItems ?? [];
 
   return (
     <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16, height: "100%", overflowY: "auto" }}>
@@ -71,6 +112,45 @@ export function PromptLogDetailSlide({ payload }: { payload: Record<string, unkn
           {log.runId && <div className="kv-row"><div className="kv-label">Run ID</div><div className="kv-value" style={{ fontFamily: "monospace", fontSize: 11 }}>{log.runId}</div></div>}
         </div>
       </div>
+
+      {log.step === "rag_search" && ragMeta && (
+        <div className="mini-card">
+          <div className="item-title" style={{ marginBottom: 8 }}>RAG Retrieval</div>
+          <div className="kv-grid">
+            <div className="kv-row"><div className="kv-label">Post-processing</div><div className="kv-value">{ragMeta.postProcessingEnabled === false ? "off" : "on"}</div></div>
+            <div className="kv-row"><div className="kv-label">Top-K Before</div><div className="kv-value">{ragMeta.topKBefore ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Top-K After</div><div className="kv-value">{ragMeta.topKAfter ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Threshold</div><div className="kv-value">{fmtNumber(ragMeta.similarityThreshold)}</div></div>
+            <div className="kv-row"><div className="kv-label">Fetched</div><div className="kv-value">{ragMeta.fetchedCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">After threshold</div><div className="kv-value">{ragMeta.thresholdPassedCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Threshold filtered</div><div className="kv-value">{ragMeta.thresholdFilteredCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Heuristic filtered</div><div className="kv-value">{ragMeta.heuristicFilteredCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Deduped</div><div className="kv-value">{ragMeta.dedupedCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Final</div><div className="kv-value">{ragMeta.finalCount ?? "—"}</div></div>
+          </div>
+
+          {ragItems.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <div className="section-title" style={{ marginBottom: 8 }}>Selected Chunks</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {ragItems.map((item, index) => (
+                  <div
+                    key={item.id ?? `${item.path}-${index}`}
+                    style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 10, background: "var(--surface)" }}
+                  >
+                    <div style={{ fontFamily: "monospace", fontSize: 12, wordBreak: "break-word" }}>
+                      {item.path ?? "—"}
+                    </div>
+                    <div className="hint" style={{ marginTop: 4, fontSize: 11 }}>
+                      lines {item.startLine ?? "—"}-{item.endLine ?? "—"} · distance {fmtNumber(item.distance, 4)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* System Prompt */}
       {log.systemPrompt && (
