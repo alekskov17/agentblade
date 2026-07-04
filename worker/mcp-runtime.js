@@ -2,6 +2,8 @@ const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { SSEClientTransport } = require("@modelcontextprotocol/sdk/client/sse.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
 const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
+const fs = require("fs");
+const path = require("path");
 
 const ALLOWED_TRANSPORTS = new Set(["stdio", "streamable_http", "sse"]);
 
@@ -115,12 +117,17 @@ function resolveFilesystemServerPath(server, project) {
     return server;
   }
   const workspacePath = `${workspaceRoot}/${slug}`;
+  try {
+    fs.mkdirSync(workspacePath, { recursive: true });
+  } catch (error) {
+    console.warn(`[mcp-runtime] failed to ensure workspace path ${workspacePath}: ${error.message}`);
+  }
   // Resolve relative command to absolute so it works when cwd is changed to workspacePath.
   // mcp-server-filesystem resolves relative file paths via process.cwd(), so cwd must equal
   // the allowed directory — otherwise "file.txt" resolves to the worker dir, not the workspace.
   const workerDir = process.cwd(); // /app inside container
   const command = server.command && !server.command.startsWith("/")
-    ? require("path").resolve(workerDir, server.command)
+    ? path.resolve(workerDir, server.command)
     : server.command;
   console.log(`[mcp-runtime] filesystem MCP: cwd=${workspacePath} cmd=${command}`);
   return { ...server, command, args: [workspacePath], cwd: workspacePath };
@@ -151,6 +158,14 @@ function getSystemMcpServers() {
       enabled: true,
       allowWriteTools: true,
       timeoutMs: 60000,
+    },
+    {
+      name: "system-rag",
+      transport: "streamable_http",
+      url: `${apiBaseUrl}/mcp/system/rag`,
+      enabled: true,
+      allowWriteTools: false,
+      timeoutMs: 30000,
     },
     {
       name: "system-browser",
@@ -351,7 +366,9 @@ function summarizeToolResult(result) {
     blocks.push(`meta:\n${JSON.stringify(result._meta, null, 2)}`);
   }
 
-  return String(blocks.join("\n\n") || "No MCP tool output returned.").slice(0, 6000);
+  // Keep the full MCP payload for the model. Truncating here causes the agent
+  // to lose critical JSON fields between loop iterations and make bad decisions.
+  return String(blocks.join("\n\n") || "No MCP tool output returned.");
 }
 
 async function callToolForProject(project, serverName, toolName, args) {
@@ -374,12 +391,20 @@ async function callToolForProject(project, serverName, toolName, args) {
       throw new Error(`Write-capable MCP tool is blocked by policy: ${server.name}/${toolName}`);
     }
 
+    // Long-running tools (Docker image pulls, stack deploys) need extra time.
+    const LONG_RUNNING_TOOLS = new Set([
+      'deploy_compose', 'deploy_stack', 'deploy_portainer_template', 'pull_image', 'update_service_image',
+    ]);
+    const effectiveTimeout = LONG_RUNNING_TOOLS.has(toolName)
+      ? Math.max(server.timeoutMs, 300_000)
+      : server.timeoutMs;
+
     const result = await withTimeout(
       client.callTool({
         name: toolName,
         arguments: isRecord(args) ? args : {},
       }),
-      server.timeoutMs,
+      effectiveTimeout,
       `MCP callTool timed out for ${server.name}/${toolName}`
     );
 

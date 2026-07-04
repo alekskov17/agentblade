@@ -95,6 +95,43 @@ Web/server платформа для AI-агента разработки, вд�
 - `streamable_http`
 - `sse`
 
+## External RAG REST For IDE
+
+Для внешней browser IDE есть отдельный REST-контур поверх RAG.
+
+Полная документация по подключению IDE:
+
+- [RAG_REST_API.md](/Users/aleksandr/ai_projects/ai_web_server_agent/RAG_REST_API.md)
+
+Основные endpoints:
+
+- `POST /api/rag/external/projects/upsert`
+- `POST /api/rag/external/projects/:projectId/files`
+- `POST /api/rag/external/projects/:projectId/files/batch`
+- `POST /api/rag/external/projects/:projectId/files/deleted`
+- `POST /api/rag/external/projects/:projectId/search`
+- `GET /api/rag/projects`
+- `POST /api/rag/projects/:projectId/external-auth`
+- `POST /api/rag/projects/:projectId/external-auth/regenerate`
+- `DELETE /api/rag/projects/:projectId/external-auth`
+
+Модель работы:
+
+- IDE регистрирует внешний проект через `upsert`
+- получает `projectId` и `sourceId`
+- отправляет изменения либо по одному файлу, либо батчами
+- сервер сам делает chunking, embeddings и upsert в индекс
+- поиск идёт по `projectId`
+
+Безопасность:
+
+- для внешних RAG endpoints можно включить API key через `RAG_EXTERNAL_API_KEY`
+- имя заголовка задаётся через `RAG_EXTERNAL_API_KEY_HEADER`
+- по умолчанию используется `x-rag-api-key`
+- `upsert` использует bootstrap key
+- project-scoped endpoints используют отдельный ключ проекта в заголовке `x-rag-project-key`
+- ключ проекта передаётся при `upsert` как `projectApiKey` и хранится на сервере только в SHA-256 hash виде
+
 Адаптеры уже используются для:
 
 - `docker-swarm`
@@ -115,6 +152,19 @@ docker compose up --build
 3. Проверить API:
 
 - [http://localhost:4000/api/health](http://localhost:4000/api/health)
+
+Для больших batch-запросов RAG из IDE можно увеличить лимит тела запроса:
+
+- `API_BODY_LIMIT=25mb`
+
+Для ускорения/качества эмбеддингов можно переключить провайдер:
+
+- `RAG_EMBEDDING_PROVIDER=ollama` для локальной модели
+- `RAG_EMBEDDING_PROVIDER=openai` для OpenAI embeddings
+- при `RAG_EMBEDDING_PROVIDER=ollama` используйте `OLLAMA_EMBEDDING_MODEL=nomic-embed-text`
+- при OpenAI задайте `OPENAI_API_KEY`
+- при `RAG_EMBEDDING_PROVIDER=openai` используйте `OPENAI_EMBEDDING_MODEL=text-embedding-3-small`
+- текущая схема БД использует `vector(768)`, поэтому `OPENAI_EMBEDDING_DIMENSIONS=768`
 
 4. Проверить sandbox:
 
@@ -154,4 +204,3 @@ docker compose up --build
 - [AGENT_WEB_IMPLEMENTATION_REPORT.md](/Users/aleksandr/ai_projects/ai_web_server_agent/AGENT_WEB_IMPLEMENTATION_REPORT.md)
 - [PROJECT_CONTEXT.md](/Users/aleksandr/ai_projects/ai_web_server_agent/PROJECT_CONTEXT.md)
 - [CHAT_BOOTSTRAP_CONTEXT.md](/Users/aleksandr/ai_projects/ai_web_server_agent/CHAT_BOOTSTRAP_CONTEXT.md)
-

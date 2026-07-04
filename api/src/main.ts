@@ -3,9 +3,14 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
+  const express = require('express');
   const app = await NestFactory.create(AppModule, {
     cors: true,
   });
+  const bodyLimit = process.env.API_BODY_LIMIT || '25mb';
+
+  app.use(express.json({ limit: bodyLimit }));
+  app.use(express.urlencoded({ extended: true, limit: bodyLimit }));
 
   app.setGlobalPrefix('api');
   app.useGlobalPipes(

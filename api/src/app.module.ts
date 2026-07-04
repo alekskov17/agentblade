@@ -14,6 +14,8 @@ import { McpModule } from './mcp/mcp.module';
 import { McpAdaptersModule } from './mcp-adapters/mcp-adapters.module';
 import { ScheduledJobsModule } from './scheduled-jobs/scheduled-jobs.module';
 import { SummaryModule } from './summary/summary.module';
+import { RagModule } from './rag/rag.module';
+import { PromptLogsModule } from './prompt-logs/prompt-logs.module';
 
 @Module({
   imports: [
@@ -32,6 +34,8 @@ import { SummaryModule } from './summary/summary.module';
     McpAdaptersModule,
     ScheduledJobsModule,
     SummaryModule,
+    RagModule,
+    PromptLogsModule,
   ],
 })
 export class AppModule {}

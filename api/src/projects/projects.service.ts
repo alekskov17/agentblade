@@ -19,6 +19,52 @@ type WorkspaceTreeNode = {
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private resolveProjectWorkspaceRoot(project: {
+    slug: string;
+    workspace?: { rootPath?: string | null } | null;
+    projectMemory?: { preferencesJson?: unknown } | null;
+  }): string {
+    const workspaceRoot = process.env.WORKSPACE_ROOT || '/workspaces';
+    const preferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+    const mcpServers = normalizeProjectMcpServers(
+      preferences.mcpServersManual ?? preferences.mcpServers,
+    );
+
+    const filesystemServer = mcpServers.find(
+      (server) => server.enabled && server.name.toLowerCase() === 'filesystem',
+    );
+
+    const filesystemPath = this.pickFilesystemRoot(filesystemServer);
+    if (filesystemPath) {
+      return path.resolve(filesystemPath);
+    }
+
+    const configuredRoot = project.workspace?.rootPath?.trim();
+    if (configuredRoot) {
+      return path.resolve(configuredRoot);
+    }
+
+    return path.resolve(path.join(workspaceRoot, project.slug));
+  }
+
+  private pickFilesystemRoot(server?: ProjectMcpServerConfig): string | null {
+    if (!server) {
+      return null;
+    }
+
+    const cwd = server.cwd?.trim();
+    if (cwd && path.isAbsolute(cwd)) {
+      return cwd;
+    }
+
+    const firstArg = server.args?.[0]?.trim();
+    if (firstArg && path.isAbsolute(firstArg)) {
+      return firstArg;
+    }
+
+    return null;
+  }
+
   async list() {
     const projects = await this.prisma.project.findMany({
       include: {
@@ -130,9 +176,7 @@ export class ProjectsService {
 
   async getWorkspaceTree(id: string) {
     const project = await this.getOrThrow(id);
-    const workspaceRoot = process.env.WORKSPACE_ROOT || '/workspaces';
-    const resolvedRootPath = project.workspace?.rootPath || path.join(workspaceRoot, project.slug);
-    const normalizedRootPath = path.resolve(resolvedRootPath);
+    const normalizedRootPath = this.resolveProjectWorkspaceRoot(project);
 
     try {
       const stat = await fs.stat(normalizedRootPath);
@@ -161,9 +205,7 @@ export class ProjectsService {
 
   async getWorkspaceFile(id: string, filePath: string) {
     const project = await this.getOrThrow(id);
-    const workspaceRoot = process.env.WORKSPACE_ROOT || '/workspaces';
-    const resolvedRootPath = project.workspace?.rootPath || path.join(workspaceRoot, project.slug);
-    const normalizedRootPath = path.resolve(resolvedRootPath);
+    const normalizedRootPath = this.resolveProjectWorkspaceRoot(project);
     const requestedPath = String(filePath || '').trim();
 
     if (!requestedPath) {
@@ -205,11 +247,76 @@ export class ProjectsService {
     }
   }
 
+  async uploadWorkspaceFile(id: string, input: Record<string, unknown>) {
+    const project = await this.getOrThrow(id);
+    const normalizedRootPath = this.resolveProjectWorkspaceRoot(project);
+    const fileName = String(input.fileName || '').trim();
+    const directoryPath = String(input.directoryPath || '').trim();
+    const contentBase64 = String(input.contentBase64 || '').trim();
+
+    if (!fileName) {
+      throw new BadRequestException('fileName is required');
+    }
+    if (!contentBase64) {
+      throw new BadRequestException('contentBase64 is required');
+    }
+    if (fileName.includes('/') || fileName.includes('\\')) {
+      throw new BadRequestException('fileName must not contain path separators');
+    }
+
+    const targetDirectory = path.resolve(normalizedRootPath, directoryPath || '.');
+    if (
+      !targetDirectory.startsWith(normalizedRootPath + path.sep)
+      && targetDirectory !== normalizedRootPath
+    ) {
+      throw new NotFoundException('Directory path escapes workspace root');
+    }
+
+    const absolutePath = path.resolve(targetDirectory, fileName);
+    if (
+      !absolutePath.startsWith(normalizedRootPath + path.sep)
+      && absolutePath !== normalizedRootPath
+    ) {
+      throw new NotFoundException('File path escapes workspace root');
+    }
+
+    let fileBuffer: Buffer;
+    try {
+      fileBuffer = Buffer.from(contentBase64, 'base64');
+    } catch {
+      throw new BadRequestException('contentBase64 must be valid base64');
+    }
+
+    if (!fileBuffer.length) {
+      throw new BadRequestException('Uploaded file is empty');
+    }
+
+    await fs.mkdir(targetDirectory, { recursive: true });
+
+    let overwritten = false;
+    try {
+      const stat = await fs.stat(absolutePath);
+      overwritten = stat.isFile();
+    } catch {
+      overwritten = false;
+    }
+
+    await fs.writeFile(absolutePath, fileBuffer);
+
+    return {
+      projectId: project.id,
+      path: path.relative(normalizedRootPath, absolutePath),
+      fileName,
+      directoryPath,
+      bytes: fileBuffer.length,
+      uploaded: true,
+      overwritten,
+    };
+  }
+
   async deleteWorkspaceFile(id: string, filePath: string) {
     const project = await this.getOrThrow(id);
-    const workspaceRoot = process.env.WORKSPACE_ROOT || '/workspaces';
-    const resolvedRootPath = project.workspace?.rootPath || path.join(workspaceRoot, project.slug);
-    const normalizedRootPath = path.resolve(resolvedRootPath);
+    const normalizedRootPath = this.resolveProjectWorkspaceRoot(project);
     const requestedPath = String(filePath || '').trim();
 
     if (!requestedPath) {
@@ -347,6 +454,90 @@ export class ProjectsService {
     });
   }
 
+  async upsertMcpServer(
+    projectId: string,
+    serverName: string | null,
+    input: Record<string, unknown>,
+  ) {
+    const project = await this.getOrThrow(projectId);
+    const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+    // Use raw list to preserve extra fields like contextHint across patch cycles
+    const rawServers = (
+      currentPreferences.mcpServersManual ?? currentPreferences.mcpServers ?? []
+    ) as Record<string, unknown>[];
+
+    let updatedRaw: Record<string, unknown>[];
+    if (serverName) {
+      const found = rawServers.some((s) => String(s.name ?? '') === serverName);
+      if (found) {
+        updatedRaw = rawServers.map((s) =>
+          String(s.name ?? '') === serverName ? { ...s, ...input, name: s.name } : s,
+        );
+      } else {
+        // Server lives in generated/system list — promote it to manual with patch applied.
+        // Prefer the generated entry (has correct allowWriteTools from adapter.readOnly).
+        // Fall back to merged mcpServers list only if not found in generated.
+        const generatedServers = (currentPreferences.mcpServersGenerated ?? []) as Record<string, unknown>[];
+        const allServers = (currentPreferences.mcpServers ?? []) as Record<string, unknown>[];
+        const generatedEntry =
+          generatedServers.find((s) => String(s.name ?? '') === serverName) ??
+          allServers.find((s) => String(s.name ?? '') === serverName);
+        const base = generatedEntry ? { ...generatedEntry } : { name: serverName };
+        updatedRaw = [...rawServers, { ...base, ...input, name: serverName }];
+      }
+    } else {
+      updatedRaw = [...rawServers, { sourceType: 'manual', ...input }];
+    }
+
+    const resolved = await this.buildResolvedMcpPreferences(currentPreferences, {
+      ...currentPreferences,
+      mcpServersManual: updatedRaw,
+    });
+    await this.prisma.projectMemory.update({
+      where: { projectId },
+      data: { preferencesJson: resolved as Prisma.InputJsonValue },
+    });
+    return { ok: true };
+  }
+
+  async deleteMcpServer(projectId: string, serverName: string) {
+    const project = await this.getOrThrow(projectId);
+    const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+    const currentServers = normalizeProjectMcpServers(
+      currentPreferences.mcpServersManual ?? currentPreferences.mcpServers,
+    );
+    const updated = currentServers.filter((s) => s.name !== serverName);
+    const resolved = await this.buildResolvedMcpPreferences(currentPreferences, {
+      ...currentPreferences,
+      mcpServersManual: updated,
+    });
+    await this.prisma.projectMemory.update({
+      where: { projectId },
+      data: { preferencesJson: resolved as Prisma.InputJsonValue },
+    });
+    return { ok: true };
+  }
+
+  async toggleMcpServer(projectId: string, serverName: string) {
+    const project = await this.getOrThrow(projectId);
+    const currentPreferences = (project.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+    const currentServers = normalizeProjectMcpServers(
+      currentPreferences.mcpServersManual ?? currentPreferences.mcpServers,
+    );
+    const updated = currentServers.map((s) =>
+      s.name === serverName ? { ...s, enabled: !s.enabled } : s,
+    );
+    const resolved = await this.buildResolvedMcpPreferences(currentPreferences, {
+      ...currentPreferences,
+      mcpServersManual: updated,
+    });
+    await this.prisma.projectMemory.update({
+      where: { projectId },
+      data: { preferencesJson: resolved as Prisma.InputJsonValue },
+    });
+    return { ok: true };
+  }
+
   private buildDefaultUserProfile(projectName: string) {
     return {
       name: `${projectName} Profile`,
@@ -451,6 +642,15 @@ export class ProjectsService {
         sourceType: 'system',
         url: `${process.env.BROWSER_MCP_URL || 'http://browser-mcp:4020'}/mcp`,
       },
+      {
+        name: 'system-rag',
+        transport: 'streamable_http',
+        enabled: true,
+        allowWriteTools: false,
+        timeoutMs: 30000,
+        sourceType: 'system',
+        url: `${apiBaseUrl}/mcp/system/rag`,
+      },
     ];
   }
 
@@ -522,7 +722,7 @@ export class ProjectsService {
       transport: 'streamable_http',
       enabled: adapter.status === 'ready',
       allowWriteTools: !adapter.readOnly,
-      timeoutMs: 10000,
+      timeoutMs: 120000, // long-running ops like pull_image can take minutes
       sourceType: 'adapter',
       sourceAdapterId: adapter.id,
       sourceAdapterName: adapter.name,

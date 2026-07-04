@@ -415,6 +415,23 @@ function validateNode(node, allNodes, mcp) {
     });
   }
 
+  if (type === "portainer_template_preflight") {
+    const templateSearch = String(config.templateSearch || "").trim();
+    const templateId = Number(config.templateId);
+    if (!templateSearch && (!Number.isFinite(templateId) || templateId <= 0)) {
+      issues.push("Template search or template ID is required.");
+    }
+    if (!String(config.stackName || "").trim()) {
+      issues.push("Stack name is required.");
+    }
+  }
+
+  if (type === "portainer_deploy_template") {
+    if (!String(config.storeFrom || "portainerDeployState").trim()) {
+      issues.push("Preflight state key is required.");
+    }
+  }
+
   return issues;
 }
 
@@ -598,6 +615,26 @@ function buildWorkflowEdge(edges, sourceKey, targetKey, forcedKey = null) {
 function createWorkflowNode(type, nodes) {
   const normalizedType = String(type || DEFAULT_NODE_TYPE).trim() || DEFAULT_NODE_TYPE;
   const key = nextNodeKey(nodes);
+  const defaultConfigByType = {
+    portainer_template_preflight: {
+      serverName: "adapter-portainer-local",
+      environmentId: "1",
+      templateSource: "custom",
+      mode: "auto",
+      requiredNetworks: ["traefik-public"],
+      variablesJson: {},
+      storeAs: "portainerDeployState",
+    },
+    portainer_deploy_template: {
+      storeFrom: "portainerDeployState",
+      storeAs: "portainerDeployResult",
+    },
+    portainer_deploy_verify: {
+      preflightStore: "portainerDeployState",
+      deployStore: "portainerDeployResult",
+      storeAs: "portainerDeployVerification",
+    },
+  };
 
   return {
     key,
@@ -611,7 +648,7 @@ function createWorkflowNode(type, nodes) {
       x: 120 + (nodes.length % 3) * 220,
       y: 120 + Math.floor(nodes.length / 3) * 180,
     },
-    config: {},
+    config: defaultConfigByType[normalizedType] || {},
   };
 }
 
@@ -622,7 +659,12 @@ function renameNodeReferences(edges, stateMap, previousKey, nextKey) {
     to: edge.to === previousKey ? nextKey : edge.to,
   }));
   const nextStateMap = Object.fromEntries(
-    Object.entries(stateMap || {}).map(([stage, nodeKey]) => [stage, nodeKey === previousKey ? nextKey : nodeKey])
+    Object.entries(stateMap || {}).map(([stage, nodeKey]) => {
+      if (Array.isArray(nodeKey)) {
+        return [stage, nodeKey.map((item) => (item === previousKey ? nextKey : item))];
+      }
+      return [stage, nodeKey === previousKey ? nextKey : nodeKey];
+    })
   );
 
   return { nextEdges, nextStateMap };
@@ -670,16 +712,23 @@ function VisualBuilder({
     });
 
     const stateMapIssues = STATE_MAP_STAGES.flatMap((stage) => {
-      const mappedNodeKey = String(workflowStateMap?.[stage] || "").trim();
-      if (!mappedNodeKey) {
+      const rawValue = workflowStateMap?.[stage];
+      const mappedNodeKeys = Array.isArray(rawValue)
+        ? rawValue.map((item) => String(item || "").trim()).filter(Boolean)
+        : String(rawValue || "").trim()
+          ? [String(rawValue || "").trim()]
+          : [];
+      if (!mappedNodeKeys.length) {
         return [];
       }
-      const exists = workflowNodes.some((node) => String(node?.key || "").trim() === mappedNodeKey);
-      return exists ? [] : [{
-        scope: "stateMap",
-        key: stage,
-        message: `State map '${stage}' references missing node '${mappedNodeKey}'.`,
-      }];
+      return mappedNodeKeys.flatMap((mappedNodeKey) => {
+        const exists = workflowNodes.some((node) => String(node?.key || "").trim() === mappedNodeKey);
+        return exists ? [] : [{
+          scope: "stateMap",
+          key: stage,
+          message: `State map '${stage}' references missing node '${mappedNodeKey}'.`,
+        }];
+      });
     });
 
     return [...nodeIssues, ...edgeIssues, ...stateMapIssues];
@@ -879,7 +928,13 @@ function VisualBuilder({
       const nextNodes = workflowNodes.filter((node) => node.key !== selectedNodeId);
       const nextEdges = workflowEdges.filter((edge) => edge.from !== selectedNodeId && edge.to !== selectedNodeId);
       const nextStateMap = Object.fromEntries(
-        Object.entries(workflowStateMap || {}).filter(([, nodeKey]) => nodeKey !== selectedNodeId)
+        Object.entries(workflowStateMap || {}).map(([stage, nodeKey]) => {
+          if (Array.isArray(nodeKey)) {
+            const nextNodeKeys = nodeKey.filter((item) => item !== selectedNodeId);
+            return [stage, nextNodeKeys];
+          }
+          return [stage, nodeKey];
+        }).filter(([, nodeKey]) => Array.isArray(nodeKey) ? nodeKey.length > 0 : nodeKey !== selectedNodeId)
       );
       updateGraph(nextNodes, nextEdges, nextStateMap);
       applySelection(nextNodes[0]?.key || "", "");
@@ -917,6 +972,27 @@ function VisualBuilder({
       const renamed = renameNodeReferences(workflowEdges, workflowStateMap, currentKey, trimmedNextKey);
       nextEdges = renamed.nextEdges;
       nextStateMap = renamed.nextStateMap;
+    }
+
+    // Sync router route edgeKeys → edge keys when routes config changes
+    const currentNode = workflowNodes.find((n) => n.key === currentKey);
+    if (
+      currentNode?.type === "llm_router"
+      && patch.config?.routes
+      && Array.isArray(patch.config.routes)
+      && Array.isArray(currentNode.config?.routes)
+    ) {
+      const oldRoutes = currentNode.config.routes;
+      const newRoutes = patch.config.routes;
+      newRoutes.forEach((newRoute, i) => {
+        const oldEdgeKey = (oldRoutes[i]?.edgeKey || `route-${i}`).trim();
+        const newEdgeKey = (newRoute.edgeKey || "").trim();
+        if (newEdgeKey && newEdgeKey !== oldEdgeKey) {
+          nextEdges = nextEdges.map((edge, idx) =>
+            edgeKey(edge, idx) === oldEdgeKey ? { ...edge, key: newEdgeKey } : edge,
+          );
+        }
+      });
     }
 
     const nextNodes = workflowNodes.map((node) => {

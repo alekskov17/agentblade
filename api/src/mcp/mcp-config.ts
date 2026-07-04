@@ -15,6 +15,7 @@ export type ProjectMcpServerConfig = {
   url?: string;
   headers?: Record<string, string>;
   env?: Record<string, string>;
+  contextHint?: string;
 };
 
 const ALLOWED_TRANSPORTS = new Set<McpTransportType>([
@@ -127,6 +128,9 @@ export function normalizeProjectMcpServers(input: unknown): ProjectMcpServerConf
       ...(url ? { url } : {}),
       ...(headers ? { headers } : {}),
       ...(env ? { env } : {}),
+      ...(typeof rawItem.contextHint === 'string' && rawItem.contextHint.trim()
+        ? { contextHint: rawItem.contextHint.trim() }
+        : {}),
     }];
   });
 }

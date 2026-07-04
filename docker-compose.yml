@@ -69,6 +69,14 @@ services:
       SANDBOX_BASE_URL: http://sandbox-runner:${SANDBOX_PORT:-4010}
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/workspaces}
       RUN_QUEUE_NAME: agent:runs:queue
+      RAG_QUEUE_NAME: agent:rag:queue
+      RAG_EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: http://ollama:${OLLAMA_PORT:-11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-768}
     depends_on:
       postgres:
         condition: service_healthy
@@ -95,9 +103,22 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-agent_platform}
       SANDBOX_BASE_URL: http://sandbox-runner:${SANDBOX_PORT:-4010}
       API_BASE_URL: http://api:4000/api
+      RAG_EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-ollama}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-768}
       RUN_QUEUE_NAME: agent:runs:queue
+      RAG_QUEUE_NAME: agent:rag:queue
+      OLLAMA_BASE_URL: http://ollama:${OLLAMA_PORT:-11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
       TASK_WORKFLOW_ENGINE_ENABLED: "true"
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/workspaces}
+      AGENT_EXECUTION_BACKEND: ${AGENT_EXECUTION_BACKEND:-legacy}
+      USE_SDK_FOR_PROJECT_KNOWLEDGE: ${USE_SDK_FOR_PROJECT_KNOWLEDGE:-false}
+      USE_SDK_FOR_EXTERNAL_RESEARCH: ${USE_SDK_FOR_EXTERNAL_RESEARCH:-false}
+      USE_SDK_FOR_FILE_ACTION: ${USE_SDK_FOR_FILE_ACTION:-false}
+      USE_SDK_FOR_GENERAL: ${USE_SDK_FOR_GENERAL:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,6 +126,16 @@ services:
         condition: service_started
       sandbox-runner:
         condition: service_started
+    networks:
+      - agent_net
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: agent-ollama
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
     networks:
       - agent_net
 
@@ -127,7 +158,7 @@ services:
       - agent_net
 
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     container_name: agent-postgres
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
@@ -191,3 +222,4 @@ volumes:
   api_node_modules:
   worker_node_modules:
   portainer_data:
+  ollama_data:

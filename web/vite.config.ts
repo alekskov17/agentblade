@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: "0.0.0.0",
-      port: 3001,
+      port: process.env.PORT ? parseInt(process.env.PORT) : 3002,
       proxy: {
         "/api": {
           target: API_TARGET,
@@ -25,8 +25,9 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      outDir: "dist-react",
+      outDir: "dist",
       sourcemap: true,
+      emptyOutDir: true,
     },
   };
 });

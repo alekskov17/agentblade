@@ -46,6 +46,14 @@ export class ProjectsController {
     return await this.projectsService.getWorkspaceFile(id, filePath);
   }
 
+  @Post(':id/workspace/file')
+  async uploadWorkspaceFile(
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ): Promise<unknown> {
+    return await this.projectsService.uploadWorkspaceFile(id, body);
+  }
+
   @Patch(':id/settings')
   async updateSettings(
     @Param('id') id: string,
@@ -61,4 +69,29 @@ export class ProjectsController {
   ) {
     return await this.projectsService.updateProjectMemory(id, body);
   }
+
+  @Post(':id/mcp-servers')
+  async createMcpServer(@Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return await this.projectsService.upsertMcpServer(id, null, body);
+  }
+
+  @Patch(':id/mcp-servers/:serverName')
+  async updateMcpServer(
+    @Param('id') id: string,
+    @Param('serverName') serverName: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return await this.projectsService.upsertMcpServer(id, serverName, body);
+  }
+
+  @Delete(':id/mcp-servers/:serverName')
+  async deleteMcpServer(@Param('id') id: string, @Param('serverName') serverName: string) {
+    return await this.projectsService.deleteMcpServer(id, serverName);
+  }
+
+  @Post(':id/mcp-servers/:serverName/toggle')
+  async toggleMcpServer(@Param('id') id: string, @Param('serverName') serverName: string) {
+    return await this.projectsService.toggleMcpServer(id, serverName);
+  }
+
 }

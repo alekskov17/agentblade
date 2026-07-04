@@ -30,12 +30,167 @@ async function executeReplyLifecycle({
   // Run workflow prelude FIRST (router → agent_loop → ...) so results are available to the model.
   const preludeRouteOutcome = await executeWorkflowPrelude(workflowRuntime, {
     run,
+    project,
     taskState: null,
     reply: null,
     validationNeeded: false,
     messages,
   });
   const workflowPromptNodeKey = preludeRouteOutcome.promptNodeKey || "";
+
+  // wait_condition node: prelude stopped to wait for a poll condition.
+  // Don't call the model — the run stays "running" (workerPhase: waiting_condition)
+  // until tickPollChecks re-enqueues it.
+  if (preludeRouteOutcome.waiting) {
+    return { paused: true };
+  }
+
+  const preludeAgentLoopFailed = preludeRouteOutcome?.context?.agentLoopFailed === true;
+  if (preludeAgentLoopFailed) {
+    const failureSummary = String(preludeRouteOutcome?.context?.agentLoopResult || "").trim();
+
+    await apiPost("/messages", {
+      branchId: run.branchId,
+      runId: run.id,
+      role: "assistant",
+      kind: "workflow_blocked",
+      contentText: [
+        "Workflow остановлен.",
+        failureSummary || "Агент не смог завершить шаг автоматически.",
+        "",
+        "Проверьте сообщение, скорректируйте запрос или workflow и запустите продолжение.",
+      ].join("\n").trim(),
+    }).catch(() => {});
+
+    await apiPatch(`/runs/${run.id}/status`, {
+      status: "paused",
+      workerPhase: "paused",
+      errorText: failureSummary || "Workflow prelude failed before assistant reply generation.",
+    });
+
+    return {
+      paused: true,
+      suppressedChatReply: true,
+      suppressionReason: "prelude_agent_loop_failed",
+    };
+  }
+
+  if (preludeRouteOutcome?.context?.workflowBlocked === true) {
+    const portainerState = preludeRouteOutcome.context.portainerDeployState || {};
+    const issues = Array.isArray(portainerState.issues)
+      ? Array.from(new Set(portainerState.issues.map((item) => String(item || "").trim()).filter(Boolean)))
+      : [];
+    const missingVariables = issues
+      .map((issue) => {
+        const match = issue.match(/Template variable "([^"]+)"/);
+        return match ? match[1] : "";
+      })
+      .filter(Boolean);
+    const uniqueMissingVariables = Array.from(new Set(missingVariables));
+    const blockedReason = String(preludeRouteOutcome.context.workflowBlockedReason || "Workflow blocked.").trim();
+    const contentText = [
+      "Workflow остановлен на deterministic preflight.",
+      blockedReason,
+      "",
+      portainerState.templateId ? `Шаблон найден: templateId=${portainerState.templateId}` : "",
+      portainerState.stackName ? `Целевой stackName: ${portainerState.stackName}` : "",
+      portainerState.mode ? `Режим окружения: ${portainerState.mode}` : "",
+      "",
+      uniqueMissingVariables.length
+        ? "Не хватает значений переменных шаблона:"
+        : "Проблемы preflight:",
+      ...(uniqueMissingVariables.length
+        ? uniqueMissingVariables.map((name) => `- ${name}`)
+        : issues.slice(0, 20).map((issue) => `- ${issue}`)),
+      "",
+      "Передайте значения этих переменных, после этого workflow сможет продолжить деплой.",
+    ].filter(Boolean).join("\n");
+
+    await apiPost("/messages", {
+      branchId: run.branchId,
+      runId: run.id,
+      role: "assistant",
+      kind: "workflow_blocked",
+      contentText,
+    }).catch(() => {});
+
+    await apiPatch(`/runs/${run.id}/status`, {
+      status: "paused",
+      workerPhase: "paused",
+      errorText: blockedReason,
+    }).catch(() => {});
+
+    return {
+      paused: true,
+      suppressedChatReply: true,
+      suppressionReason: "workflow_blocked",
+    };
+  }
+
+  if (preludeRouteOutcome?.context?.portainerVerifyOk === true) {
+    const preflight = preludeRouteOutcome.context.portainerDeployState || {};
+    const deployResult = preludeRouteOutcome.context.portainerDeployResult || {};
+    const verification = preludeRouteOutcome.context.portainerDeployVerification || {};
+    const services = Array.isArray(verification.services) ? verification.services : [];
+    const stackName = verification.stackName || deployResult.stackName || preflight.stackName || "";
+    const contentText = [
+      "Portainer deployment completed.",
+      "",
+      stackName ? `Stack: ${stackName}` : "",
+      preflight.templateTitle ? `Template: ${preflight.templateTitle}` : "",
+      preflight.environmentId ? `Environment ID: ${preflight.environmentId}` : "",
+      preflight.mode ? `Mode: ${preflight.mode}` : "",
+      `Services found: ${Number(verification.serviceCount || services.length || 0)}`,
+      ...(services.length
+        ? ["", "Services:", ...services.map((service) => `- ${service.name || service.id || "unknown"}`)]
+        : []),
+    ].filter(Boolean).join("\n");
+
+    await apiPost("/messages", {
+      branchId: run.branchId,
+      runId: run.id,
+      role: "assistant",
+      kind: "workflow_done",
+      contentText,
+    }).catch(() => {});
+
+    if (run.taskId) {
+      await apiPatch(`/tasks/${run.taskId}`, {
+        stage: "done",
+        status: "done",
+        currentStep: `Portainer deployment verified for stack "${stackName || "unknown"}".`,
+        expectedAction: "",
+        resultSummary: summarizeReply(contentText, 1200),
+      }).catch(() => {});
+    }
+
+    if (workflowRuntime?.state?.execution?.id) {
+      await workflowRuntime.finish({
+        finalTaskStage: "done",
+        validationVerdict: "pass",
+        resultSummary: summarizeReply(contentText, 1200),
+      }, {
+        status: "completed",
+        currentNodeKey: "finish",
+        stateJson: {
+          finalTaskStage: "done",
+        },
+        waitingReason: "",
+      }).catch(() => {});
+    }
+
+    await apiPatch(`/runs/${run.id}/status`, {
+      status: "completed",
+      workerPhase: "completed",
+      errorText: "",
+    }).catch(() => {});
+
+    return {
+      paused: true,
+      suppressedChatReply: true,
+      suppressionReason: "portainer_deploy_verified",
+    };
+  }
 
   const replyPayload = await generateAssistantReply(run, messages, project, {
     preludeRouteOutcome,

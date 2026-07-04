@@ -7,6 +7,8 @@ import { SubagentNodeForm } from "./node-forms/SubagentNodeForm.jsx";
 import { UserInputNodeForm } from "./node-forms/UserInputNodeForm.jsx";
 import { AgentLoopNodeForm } from "./node-forms/AgentLoopNodeForm.jsx";
 import { LlmRouterNodeForm } from "./node-forms/LlmRouterNodeForm.jsx";
+import { WaitConditionNodeForm } from "./node-forms/WaitConditionNodeForm.jsx";
+import { PortainerTemplateNodeForm } from "./node-forms/PortainerTemplateNodeForm.jsx";
 
 export function WorkflowNodeForms({
   selectedNode,
@@ -96,6 +98,22 @@ export function WorkflowNodeForms({
     );
   }
 
+  if (
+    selectedNode.type === "portainer_template_preflight"
+    || selectedNode.type === "portainer_deploy_template"
+    || selectedNode.type === "portainer_deploy_verify"
+  ) {
+    return (
+      <PortainerTemplateNodeForm
+        selectedNode={selectedNode}
+        config={config}
+        mcpServers={mcpServers}
+        patchNodeConfig={patchNodeConfig}
+        hasNodeFieldIssue={hasNodeFieldIssue}
+      />
+    );
+  }
+
   if (selectedNode.type === "subagent") {
     return (
       <SubagentNodeForm
@@ -141,6 +159,17 @@ export function WorkflowNodeForms({
     return (
       <UserInputNodeForm
         config={config}
+        patchNodeConfig={patchNodeConfig}
+        hasNodeFieldIssue={hasNodeFieldIssue}
+      />
+    );
+  }
+
+  if (selectedNode.type === "wait_condition") {
+    return (
+      <WaitConditionNodeForm
+        config={config}
+        mcpServers={mcpServers}
         patchNodeConfig={patchNodeConfig}
         hasNodeFieldIssue={hasNodeFieldIssue}
       />

@@ -1,0 +1,91 @@
+# Portainer custom template: Bitrix basic behind Traefik
+# Supported placeholders for the deploy_portainer_template tool:
+#   {{STACK_NAME}}
+#   {{APP_DOMAIN}}
+#   {{MYSQL_DATABASE}}
+#   {{MYSQL_USER}}
+#   {{MYSQL_PASSWORD}}
+#   {{MYSQL_ROOT_PASSWORD}}
+#   {{TRAEFIK_NETWORK}}
+#   {{TRAEFIK_ENTRYPOINT}}
+#   {{TRAEFIK_CERTRESOLVER}}
+
+name: "{{STACK_NAME}}"
+
+networks:
+  app:
+    driver: bridge
+  traefik-public:
+    external: true
+    name: "{{TRAEFIK_NETWORK}}"
+
+volumes:
+  "{{STACK_NAME}}_mysql_data":
+    driver: local
+  "{{STACK_NAME}}_www_data":
+    driver: local
+  "{{STACK_NAME}}_ssl_data":
+    driver: local
+
+services:
+  mysql:
+    image: quay.io/bitrix24/percona-server:8.0.46-v1-rhel
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "{{MYSQL_ROOT_PASSWORD}}"
+      MYSQL_DATABASE: "{{MYSQL_DATABASE}}"
+      MYSQL_USER: "{{MYSQL_USER}}"
+      MYSQL_PASSWORD: "{{MYSQL_PASSWORD}}"
+    volumes:
+      - "{{STACK_NAME}}_mysql_data:/var/lib/mysql"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app
+
+  php:
+    image: quay.io/bitrix24/php:8.2.31-fpm-v1-alpine
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_DOMAIN: "{{APP_DOMAIN}}"
+      DB_HOST: mysql
+      DB_NAME: "{{MYSQL_DATABASE}}"
+      DB_USER: "{{MYSQL_USER}}"
+      DB_PASSWORD: "{{MYSQL_PASSWORD}}"
+    volumes:
+      - "{{STACK_NAME}}_www_data:/opt/www"
+      - "{{STACK_NAME}}_ssl_data:/ssl"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - app
+
+  nginx:
+    image: quay.io/bitrix24/nginx:1.30.3-v1-alpine
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      APP_DOMAIN: "{{APP_DOMAIN}}"
+      PHP_FPM_HOST: php
+    volumes:
+      - "{{STACK_NAME}}_www_data:/opt/www"
+      - "{{STACK_NAME}}_ssl_data:/ssl"
+    depends_on:
+      - php
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network={{TRAEFIK_NETWORK}}"
+      - "traefik.http.routers.{{STACK_NAME}}.rule=Host(`{{APP_DOMAIN}}`)"
+      - "traefik.http.routers.{{STACK_NAME}}.entrypoints={{TRAEFIK_ENTRYPOINT}}"
+      - "traefik.http.routers.{{STACK_NAME}}.tls=true"
+      - "traefik.http.routers.{{STACK_NAME}}.tls.certresolver={{TRAEFIK_CERTRESOLVER}}"
+      - "traefik.http.services.{{STACK_NAME}}.loadbalancer.server.port=80"
+    networks:
+      - app
+      - traefik-public

@@ -3,7 +3,9 @@ import { AssignProjectTaskWorkflowDto } from '../common/dto/assign-project-task-
 import { CreateTaskWorkflowDefinitionDto } from '../common/dto/create-task-workflow-definition.dto';
 import { CreateTaskWorkflowExecutionDto } from '../common/dto/create-task-workflow-execution.dto';
 import { CreateTaskWorkflowNodeExecutionDto } from '../common/dto/create-task-workflow-node-execution.dto';
+import { GenerateTaskWorkflowDto } from '../common/dto/generate-task-workflow.dto';
 import { SubmitTaskWorkflowUserInputDto } from '../common/dto/submit-task-workflow-user-input.dto';
+import { ValidateGeneratedWorkflowDto } from '../common/dto/validate-generated-workflow.dto';
 import { UpdateTaskWorkflowDefinitionDto } from '../common/dto/update-task-workflow-definition.dto';
 import { UpdateTaskWorkflowExecutionDto } from '../common/dto/update-task-workflow-execution.dto';
 import { UpdateTaskWorkflowNodeExecutionDto } from '../common/dto/update-task-workflow-node-execution.dto';
@@ -23,6 +25,19 @@ export class TaskWorkflowsController {
   @Post()
   async create(@Body() body: CreateTaskWorkflowDefinitionDto) {
     return await this.taskWorkflowsService.create(body);
+  }
+
+  @Post('generate')
+  async generate(@Body() body: GenerateTaskWorkflowDto) {
+    return await this.taskWorkflowsService.generateDynamicWorkflow(body);
+  }
+
+  @Post('validate')
+  async validate(@Body() body: ValidateGeneratedWorkflowDto) {
+    return await this.taskWorkflowsService.validateGeneratedWorkflow(
+      body.graphJson,
+      body.topLevelStateMapJson,
+    );
   }
 
   @Get(':id')

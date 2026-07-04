@@ -58,7 +58,10 @@ function buildToolCatalogText(tools) {
 // OpenAI Responses API
 // ---------------------------------------------------------------------------
 
-async function callOpenAI(apiKey, { model, instructions, messages, maxOutputTokens }) {
+const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
+
+async function callOpenAI(apiKey, { model, instructions, messages, maxOutputTokens, _logCtx }) {
+  const t0 = Date.now();
   const response = await fetch(`${OPENAI_BASE_URL}/responses`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -82,6 +85,28 @@ async function callOpenAI(apiKey, { model, instructions, messages, maxOutputToke
       .map((p) => p.text || "")
       .join("\n")
   ).trim();
+
+  if (_logCtx) {
+    fetch(`${API_BASE_URL}/prompt-logs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: _logCtx.projectId || "",
+        runId: _logCtx.runId || undefined,
+        branchId: _logCtx.branchId || undefined,
+        chatId: _logCtx.chatId || undefined,
+        step: _logCtx.step || "agent_loop",
+        model,
+        systemPrompt: instructions || undefined,
+        messagesJson: Array.isArray(messages) ? messages : [],
+        response: text || undefined,
+        inputTokens: payload.usage?.input_tokens,
+        outputTokens: payload.usage?.output_tokens,
+        durationMs: Date.now() - t0,
+      }),
+    }).catch(() => {});
+  }
+
   return text;
 }
 
@@ -124,7 +149,7 @@ function parseTaskComplete(text) {
 // Reasoning phase — model thinks step by step before acting
 // ---------------------------------------------------------------------------
 
-async function buildReasoning(apiKey, { model, instructions, taskText, toolCatalogText, maxOutputTokens }) {
+async function buildReasoning(apiKey, { model, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx }) {
   const reasoningPrompt = [
     "You are an agent that completes tasks by calling tools one at a time.",
     "",
@@ -134,13 +159,16 @@ async function buildReasoning(apiKey, { model, instructions, taskText, toolCatal
     "AVAILABLE TOOLS:",
     toolCatalogText,
     "",
+    "CRITICAL RULE: You are an executor, not an advisor. NEVER describe how to call an API, never tell the user to run commands, never explain what tools could be used.",
+    "If the task requires information (a list of servers, containers, files, etc.), you MUST call the appropriate tool to get that data. Always act, never instruct.",
+    "",
     "INSTRUCTIONS: Think step by step. Output a REASONING block that covers:",
     "1. What the task requires (all output files, content to fetch, etc.)",
     "2. Which tools you will call and in what order",
     "3. What arguments each tool needs (include real values from the task text)",
     "4. What success looks like — when you will declare TASK_COMPLETE",
     "",
-    "Be specific about file names and content. Do NOT call any tools yet.",
+    "Be specific about tool names and arguments. Do NOT call any tools yet — just plan.",
   ].join("\n");
 
   const text = await callOpenAI(apiKey, {
@@ -148,6 +176,7 @@ async function buildReasoning(apiKey, { model, instructions, taskText, toolCatal
     instructions,
     messages: [userMsg(reasoningPrompt)],
     maxOutputTokens: Math.min(maxOutputTokens, 1024),
+    _logCtx: _logCtx ? { ..._logCtx, step: "agent_loop_reasoning" } : undefined,
   });
   console.log("[agent_loop] reasoning:\n%s", text.slice(0, 500));
   return text;
@@ -187,7 +216,10 @@ async function runAgentLoop({
   allowedTools = null,
   maxIterations = DEFAULT_MAX_ITERATIONS,
   maxOutputTokens = 4096,
+  _logCtx,
+  onActivity = null,
 }) {
+  const emit = (msg) => { if (typeof onActivity === "function") onActivity(msg); };
   // Build tool catalog
   const toolCatalog = await listToolsForProject(project);
   const tools = filterTools(toolCatalog, allowedTools);
@@ -204,8 +236,9 @@ async function runAgentLoop({
     .trim() || "Execute the task.";
 
   // ── Turn 1: Reasoning ────────────────────────────────────────────────────
+  emit("⚙ Планирую шаги выполнения...");
   const reasoningText = await buildReasoning(apiKey, {
-    model, instructions, taskText, toolCatalogText, maxOutputTokens,
+    model, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx,
   });
 
   // Build the conversation — accumulates across all turns
@@ -245,11 +278,12 @@ async function runAgentLoop({
   let iterationsUsed = 0;
   let noToolCallStreak = 0;
   let finalText = "";
+  let exitReason = null; // null = success (TASK_COMPLETE), string = failure reason
 
   for (let i = 0; i < maxIterations; i++) {
     iterationsUsed++;
 
-    const text = await callOpenAI(apiKey, { model, instructions, messages, maxOutputTokens });
+    const text = await callOpenAI(apiKey, { model, instructions, messages, maxOutputTokens, _logCtx: _logCtx ? { ..._logCtx, step: `agent_loop_execute_${i + 1}` } : undefined });
 
     // Add assistant turn to history
     messages.push(assistantMsg(text));
@@ -269,6 +303,7 @@ async function runAgentLoop({
       finalText = text;
       const exitCheck = shouldExit({ toolCallLog, noToolCallStreak, maxIterations, iterationsUsed });
       if (exitCheck.exit) {
+        exitReason = exitCheck.reason;
         console.log("[agent_loop] exit: %s", exitCheck.reason);
         break;
       }
@@ -280,6 +315,8 @@ async function runAgentLoop({
     noToolCallStreak = 0;
     console.log("[agent_loop] iteration=%d server=%s tool=%s args=%s",
       i + 1, toolCall.server, toolCall.tool, JSON.stringify(toolCall.args).slice(0, 150));
+
+    emit(`⚙ [${i + 1}/${maxIterations}] ${toolCall.tool}...`);
 
     // Execute tool
     let resultText;
@@ -300,7 +337,9 @@ async function runAgentLoop({
     // Add tool result as next user turn
     const resultBlock = [
       `TOOL_RESULT [${toolCall.server}/${toolCall.tool}] ${ok ? "SUCCESS" : "ERROR"}:`,
-      resultText.slice(0, 3000),
+      // Pass the full tool result back to the model so it can reason over
+      // complete JSON responses instead of lossy previews.
+      String(resultText || ""),
       "",
       ok
         ? "Continue with the next step, or output TASK_COMPLETE if all required outputs are done."
@@ -311,13 +350,46 @@ async function runAgentLoop({
     // Check exit conditions
     const exitCheck = shouldExit({ toolCallLog, noToolCallStreak, maxIterations, iterationsUsed });
     if (exitCheck.exit) {
+      exitReason = exitCheck.reason;
       console.log("[agent_loop] exit: %s", exitCheck.reason);
-      finalText = `Loop ended: ${exitCheck.reason}`;
       break;
     }
   }
 
-  return { finalText, iterations: iterationsUsed, toolCallLog, messages };
+  // ── Build failure summary if loop did not complete successfully ───────────
+  let failureSummary = null;
+  if (exitReason) {
+    const failedCalls = toolCallLog.filter((t) => !t.ok);
+    const lastError = failedCalls.length
+      ? `${failedCalls[failedCalls.length - 1].server}/${failedCalls[failedCalls.length - 1].tool}: ${String(failedCalls[failedCalls.length - 1].result || "").slice(0, 300)}`
+      : null;
+
+    const reasonMessages = {
+      stuck_on_error: "Агент застрял на повторяющейся ошибке инструмента и не смог продолжить.",
+      max_iterations: `Агент исчерпал лимит итераций (${maxIterations}) и не завершил задачу.`,
+      no_tool_call_streak: "Агент остановился без вызова инструментов и без подтверждения завершения задачи.",
+    };
+
+    failureSummary = [
+      `Задача не выполнена: ${reasonMessages[exitReason] || exitReason}`,
+      lastError ? `Последняя ошибка: ${lastError}` : null,
+      toolCallLog.length
+        ? `Выполнено шагов: ${toolCallLog.length} (успешных: ${toolCallLog.filter((t) => t.ok).length}, ошибок: ${failedCalls.length})`
+        : "Ни один шаг не был выполнен.",
+    ].filter(Boolean).join("\n");
+
+    console.log("[agent_loop] failure summary: %s", failureSummary);
+  }
+
+  return {
+    finalText: exitReason ? (failureSummary || finalText) : finalText,
+    succeeded: !exitReason,
+    exitReason,
+    failureSummary,
+    iterations: iterationsUsed,
+    toolCallLog,
+    messages,
+  };
 }
 
 module.exports = { runAgentLoop };

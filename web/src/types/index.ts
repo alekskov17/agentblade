@@ -119,6 +119,7 @@ export interface McpServer {
   sourceType?: string;
   sourceAdapterId?: string;
   sourceAdapterName?: string;
+  contextHint?: string;
 }
 
 export interface McpAdapter {
@@ -135,25 +136,69 @@ export interface McpAdapter {
   notes?: string;
 }
 
+export interface TaskWorkflowVersion {
+  id: string;
+  definitionId: string;
+  versionNo: number;
+  status: "draft" | "published";
+  graphJson?: unknown;
+  topLevelStateMapJson?: unknown;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TaskWorkflowDefinition {
   id: string;
   name: string;
   slug: string;
   description?: string;
   projectId?: string;
+  status?: string;
+  currentVersionNo?: number;
+  activeVersionId?: string;
+  activeVersion?: TaskWorkflowVersion;
+  versions?: TaskWorkflowVersion[];
+  // legacy compat fields (may be absent)
   graphJson?: unknown;
   topLevelStateMapJson?: unknown;
-  version?: number;
   isPublished?: boolean;
 }
 
 export interface TaskWorkflowExecution {
   id: string;
-  workflowId: string;
+  workflowId?: string;
+  workflowDefinitionId?: string;
+  workflowVersionId?: string;
+  taskId?: string;
+  runId?: string;
   status: string;
   currentNodeKey?: string;
+  waitingReason?: string | null;
+  stateJson?: Record<string, unknown>;
+  resultJson?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TaskWorkflowValidationResult {
+  canPublish: boolean;
+  issueCount: number;
+  issues: string[];
+  normalizedGraphJson?: unknown;
+  normalizedTopLevelStateMapJson?: unknown;
+}
+
+export interface GeneratedTaskWorkflow {
+  workflowName: string;
+  workflowSlug: string;
+  description?: string;
+  generationMode: string;
+  generationSummary: string;
+  rationale: string;
+  graphJson: Record<string, unknown>;
+  topLevelStateMapJson: Record<string, unknown>;
+  validation: TaskWorkflowValidationResult;
 }
 
 export interface WorkspaceTreeNode {
@@ -171,12 +216,74 @@ export interface WorkspaceTree {
   items: WorkspaceTreeNode[];
 }
 
+export interface WorkspaceFile {
+  projectId: string;
+  path: string;
+  exists: boolean;
+  source: string;
+  contentText: string;
+}
+
+export interface WorkspaceUploadResult {
+  projectId: string;
+  path: string;
+  fileName: string;
+  directoryPath: string;
+  bytes: number;
+  uploaded: boolean;
+  overwritten: boolean;
+}
+
 export interface ScheduledJob {
   id: string;
   projectId: string;
   cronExpression?: string;
   status: string;
   createdAt: string;
+}
+
+export interface RagSourceStats {
+  id: string;
+  kind: string;
+  rootPath: string;
+  status: "pending" | "indexing" | "ready" | "failed" | string;
+  lastIndexedAt: string | null;
+  lastErrorText: string | null;
+  indexedFileCount: number;
+  deletedFileCount: number;
+  chunkCount: number;
+  updatedAt: string;
+}
+
+export interface RagProjectStats {
+  projectId: string;
+  name: string;
+  slug: string;
+  description?: string;
+  workspace: {
+    rootPath?: string | null;
+    runtimeProfile?: string | null;
+    status?: string | null;
+  } | null;
+  sourceCount: number;
+  sourceStatuses: {
+    pending: number;
+    indexing: number;
+    ready: number;
+    failed: number;
+  };
+  indexedFileCount: number;
+  deletedFileCount: number;
+  chunkCount: number;
+  embeddingCount: number;
+  lastIndexedAt: string | null;
+  externalAuth: {
+    provider: string;
+    externalProjectId: string;
+    hasProjectApiKey: boolean;
+    usesFallbackExternalProjectId: boolean;
+  };
+  sources: RagSourceStats[];
 }
 
 export type ComposerMode = "idle" | "queued" | "running";

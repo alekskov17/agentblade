@@ -12,6 +12,11 @@ const {
 const {
   resolveNodeConfigTemplates,
 } = require("./workflow-node-config");
+const {
+  executePortainerDeployTemplate,
+  executePortainerDeployVerify,
+  executePortainerTemplatePreflight,
+} = require("./portainer-workflow-nodes");
 
 function normalizeWorkflowJsonObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -231,6 +236,7 @@ function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, ap
       routes,
       inputJson: params.inputJson || {},
       stateJson: params.stateJson || {},
+      messages: params.messages || [],
     });
 
     const graph = executionPlan.workflowGraph;
@@ -294,6 +300,18 @@ function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, ap
       stateJson: params.stateJson || {},
       messages: params.messages || [],
     });
+  }
+
+  async function executePortainerTemplatePreflightNode(node, params = {}) {
+    return await executePortainerTemplatePreflight(api, node, params);
+  }
+
+  async function executePortainerDeployTemplateNode(node, params = {}) {
+    return await executePortainerDeployTemplate(api, node, params);
+  }
+
+  async function executePortainerDeployVerifyNode(node, params = {}) {
+    return await executePortainerDeployVerify(api, node, params);
   }
 
   async function enterNode(node, inputJson = {}, options = {}) {
@@ -441,11 +459,15 @@ function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, ap
   }
 
   const api = {
+    apiPost,
     begin,
     completeNode,
     dispatchNode,
     enterNode,
     executeAgentLoopNode,
+    executePortainerDeployTemplateNode,
+    executePortainerDeployVerifyNode,
+    executePortainerTemplatePreflightNode,
     executeRouterNode,
     executeMcpToolNode,
     executeSubagentNode,
@@ -461,6 +483,7 @@ function createWorkflowRuntime({ executionPlan, run, project = null, apiPost, ap
     resolveNextNodeKey,
     resolveHandlerKey,
     runPlannedPath,
+    run,
     state,
     taskAdapter,
     waitAtNode,

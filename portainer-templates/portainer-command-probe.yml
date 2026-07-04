@@ -1,0 +1,15 @@
+networks:
+  probe:
+    driver: overlay
+    attachable: true
+
+services:
+  command-probe:
+    image: alpine:3.20
+    command: >-
+      /bin/sh -lc "echo probe-started && sleep 3600"
+    deploy:
+      restart_policy:
+        condition: any
+    networks:
+      - probe

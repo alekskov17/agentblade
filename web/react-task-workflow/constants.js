@@ -7,10 +7,14 @@ export const NODE_TYPES = [
   "condition",
   "set_task_state",
   "mcp_tool",
+  "portainer_template_preflight",
+  "portainer_deploy_template",
+  "portainer_deploy_verify",
   "subagent",
   "agent_loop",
   "llm_router",
   "user_input",
+  "wait_condition",
   "finish",
 ];
 
@@ -27,8 +31,12 @@ export const NODE_TYPE_PRESETS = [
   "subagent",
   "agent_loop",
   "llm_router",
+  "portainer_template_preflight",
+  "portainer_deploy_template",
+  "portainer_deploy_verify",
   "mcp_tool",
   "user_input",
+  "wait_condition",
   "set_task_state",
   "finish",
 ];
@@ -58,6 +66,18 @@ export const NODE_TYPE_META = {
     title: "MCP Tool Step",
     description: "Workflow принудительно вызывает конкретный MCP tool, а не оставляет выбор модели.",
   },
+  portainer_template_preflight: {
+    title: "Portainer Preflight",
+    description: "Детерминированно проверяет шаблон, стек, swarm и внешние сети перед деплоем.",
+  },
+  portainer_deploy_template: {
+    title: "Portainer Deploy",
+    description: "Деплоит Portainer custom template только по данным из preflight, без stackId от модели.",
+  },
+  portainer_deploy_verify: {
+    title: "Portainer Verify",
+    description: "Проверяет созданный стек и Swarm services после деплоя.",
+  },
   subagent: {
     title: "Subagent Step",
     description: "Запускает узкого субагента для отдельной подзадачи.",
@@ -73,6 +93,10 @@ export const NODE_TYPE_META = {
   user_input: {
     title: "User Input",
     description: "Останавливает выполнение и ждет действия пользователя.",
+  },
+  wait_condition: {
+    title: "Wait Condition",
+    description: "Запускает операцию (deploy, pull) и механически ждёт выполнения условия (контейнер запущен, сервис активен). Модель не участвует.",
   },
   finish: {
     title: "Finish",

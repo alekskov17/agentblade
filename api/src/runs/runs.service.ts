@@ -262,4 +262,16 @@ export class RunsService {
       });
     }
   }
+
+  async setActivity(runId: string, message: string) {
+    await this.queueService.setRunActivity(runId, message);
+  }
+
+  async getActivity(runId: string) {
+    return this.queueService.getRunActivity(runId);
+  }
+
+  async clearActivity(runId: string) {
+    await this.queueService.clearRunActivity(runId);
+  }
 }

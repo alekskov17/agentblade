@@ -5,6 +5,7 @@
  */
 
 const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
 
 /**
  * @param {object} opts
@@ -15,7 +16,7 @@ const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL || "https://api.openai.com/v
  * @param {Array}  opts.inputMessages  - Conversation history (OpenAI input format)
  * @returns {{ chosenEdgeKey: string, reasoning: string }}
  */
-async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages }) {
+async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages, _logCtx }) {
   if (!routes || !routes.length) {
     throw new Error("llm_router: at least one route must be defined");
   }
@@ -40,6 +41,7 @@ async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages }) {
     "Do not add any text outside the JSON object.",
   ].filter((l) => l !== undefined).join("\n");
 
+  const t0 = Date.now();
   const response = await fetch(`${OPENAI_BASE_URL}/responses`, {
     method: "POST",
     headers: {
@@ -59,6 +61,7 @@ async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages }) {
     throw new Error(`Router API error ${response.status}: ${errText.slice(0, 300)}`);
   }
 
+  const t1 = Date.now();
   const payload = await response.json();
   const rawText = (
     payload.output_text
@@ -83,6 +86,28 @@ async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages }) {
 
   const chosenEdgeKey = String(parsed?.route || "").trim();
   const reasoning = String(parsed?.reasoning || "").trim();
+
+  // Fire-and-forget prompt log
+  if (_logCtx) {
+    fetch(`${API_BASE_URL}/prompt-logs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: _logCtx.projectId || "",
+        runId: _logCtx.runId || undefined,
+        branchId: _logCtx.branchId || undefined,
+        chatId: _logCtx.chatId || undefined,
+        step: _logCtx.step || "llm_router",
+        model,
+        systemPrompt: instructions,
+        messagesJson: Array.isArray(inputMessages) ? inputMessages : [],
+        response: rawText || undefined,
+        inputTokens: payload.usage?.input_tokens,
+        outputTokens: payload.usage?.output_tokens,
+        durationMs: t1 - t0,
+      }),
+    }).catch(() => {});
+  }
 
   const validEdgeKeys = new Set(routes.map((r) => r.edgeKey));
   if (!chosenEdgeKey || !validEdgeKeys.has(chosenEdgeKey)) {
