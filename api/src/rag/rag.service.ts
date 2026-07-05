@@ -24,6 +24,7 @@ import {
 } from '../common/dto/external-rag-file.dto';
 import { UpsertExternalRagProjectDto } from '../common/dto/external-rag-project.dto';
 import { UpdateRagProjectMetadataDto } from '../common/dto/update-rag-project-metadata.dto';
+import { RerankerConfig, RerankerService } from './reranker.service';
 
 export interface SearchRow {
   id: string;
@@ -34,26 +35,46 @@ export interface SearchRow {
   path: string;
   language: string;
   distance: number;
+  heuristicScore?: number;
+  rerankerScore?: number;
+  rerankerReason?: string;
 }
 
 type RagSearchMeta = {
   postProcessingEnabled: boolean;
+  similarityThresholdEnabled: boolean;
+  heuristicEnabled: boolean;
+  rerankerEnabled: boolean;
+  rerankerApplied: boolean;
+  rerankerProvider: string;
+  rerankerModel: string;
+  rerankerFallbackReason?: string;
   topKBefore: number;
   topKAfter: number;
   similarityThreshold: number;
+  rerankerTopN: number;
+  rerankerMinScore: number;
   fetchedCount: number;
   thresholdPassedCount: number;
   thresholdFilteredCount: number;
   heuristicFilteredCount: number;
+  rerankerInputCount: number;
+  rerankerFilteredCount: number;
   dedupedCount: number;
   finalCount: number;
 };
 
 type RagSearchDefaults = {
   postProcessingEnabled: boolean;
+  similarityThresholdEnabled: boolean;
+  heuristicEnabled: boolean;
+  rerankerEnabled: boolean;
   topKBefore: number;
   topKAfter: number;
   similarityThreshold: number;
+  rerankerTopN: number;
+  rerankerMinScore: number;
+  rerankerConfig: RerankerConfig;
 };
 
 type RankedSearchRow = SearchRow & {
@@ -88,6 +109,7 @@ export class RagService {
     private readonly prisma: PrismaService,
     private readonly queue: QueueService,
     private readonly chunker: ChunkerService,
+    private readonly reranker: RerankerService,
     @Inject(EMBEDDING_PROVIDER)
     private readonly embeddingProvider: EmbeddingProvider,
   ) {}
@@ -518,6 +540,11 @@ export class RagService {
       topKBefore: dto.topKBefore,
       topKAfter: dto.topKAfter,
       similarityThreshold: dto.similarityThreshold,
+      similarityThresholdEnabled: dto.similarityThresholdEnabled,
+      heuristicEnabled: dto.heuristicEnabled,
+      rerankerEnabled: dto.rerankerEnabled,
+      rerankerTopN: dto.rerankerTopN,
+      rerankerMinScore: dto.rerankerMinScore,
     });
   }
 
@@ -919,12 +946,25 @@ export class RagService {
 
   async search(dto: RagSearchDto) {
     const defaults = await this.getRagSearchDefaults(dto.projectId);
-    const postProcessingEnabled = defaults.postProcessingEnabled;
+    const similarityThresholdEnabled =
+      dto.similarityThresholdEnabled ?? defaults.similarityThresholdEnabled;
+    const heuristicEnabled = dto.heuristicEnabled ?? defaults.heuristicEnabled;
+    const rerankerEnabled = dto.rerankerEnabled ?? defaults.rerankerEnabled;
+    const postProcessingEnabled =
+      similarityThresholdEnabled || heuristicEnabled || rerankerEnabled;
     const topKAfter = dto.topKAfter ?? dto.limit ?? defaults.topKAfter;
     const topKBefore = postProcessingEnabled
       ? Math.max(topKAfter, Math.min(dto.topKBefore ?? defaults.topKBefore, 100))
       : topKAfter;
     const similarityThreshold = dto.similarityThreshold ?? defaults.similarityThreshold;
+    const rerankerTopN = dto.rerankerTopN ?? defaults.rerankerTopN;
+    const rerankerMinScore = dto.rerankerMinScore ?? defaults.rerankerMinScore;
+    const rerankerConfig: RerankerConfig = {
+      ...defaults.rerankerConfig,
+      enabled: rerankerEnabled,
+      topN: rerankerTopN,
+      minScore: rerankerMinScore,
+    };
     const [queryVector] = await this.embeddingProvider.embed([dto.query]);
     const vectorLiteral = this.toVectorLiteral(queryVector);
 
@@ -951,31 +991,60 @@ export class RagService {
       topKBefore,
     );
 
-    const thresholdPassed = postProcessingEnabled
+    const thresholdPassed = similarityThresholdEnabled
       ? rows.filter((row) => Number(row.distance) <= similarityThreshold)
       : rows;
-    const thresholdFilteredCount = postProcessingEnabled ? rows.length - thresholdPassed.length : 0;
-    const reranked = postProcessingEnabled
+    const thresholdFilteredCount = similarityThresholdEnabled ? rows.length - thresholdPassed.length : 0;
+    const reranked: RankedSearchRow[] = heuristicEnabled
       ? this.rankByHeuristics(dto.query, thresholdPassed, similarityThreshold)
       : [];
-    const heuristicallyFiltered = postProcessingEnabled
+    const heuristicallyFiltered = heuristicEnabled
       ? reranked.filter((row) => this.passesHeuristicFilter(row, similarityThreshold))
       : thresholdPassed;
-    const heuristicFilteredCount = postProcessingEnabled ? reranked.length - heuristicallyFiltered.length : 0;
-    const deduped = this.dedupeOverlapping(heuristicallyFiltered);
+    const heuristicFilteredCount = heuristicEnabled ? reranked.length - heuristicallyFiltered.length : 0;
+    const rerankerInput = rerankerEnabled
+      ? heuristicallyFiltered.slice(0, Math.max(topKAfter, Math.min(rerankerTopN, heuristicallyFiltered.length)))
+      : heuristicallyFiltered;
+    const rerankerResult = rerankerEnabled
+      ? await this.reranker.rerank(dto.query, rerankerInput, rerankerConfig)
+      : {
+          applied: false,
+          provider: rerankerConfig.provider,
+          model: rerankerConfig.model,
+          fallbackReason: 'Reranker disabled.',
+          items: rerankerInput,
+        };
+    const rerankerFiltered = rerankerEnabled
+      ? rerankerResult.items.filter((row) =>
+          typeof row.rerankerScore === 'number' ? row.rerankerScore >= rerankerMinScore : true,
+        )
+      : rerankerResult.items;
+    const rerankerFilteredCount = rerankerInput.length - rerankerFiltered.length;
+    const deduped = this.dedupeOverlapping(rerankerFiltered);
     const items = deduped.slice(0, topKAfter);
 
     const result = {
       items,
       meta: {
         postProcessingEnabled,
+        similarityThresholdEnabled,
+        heuristicEnabled,
+        rerankerEnabled,
+        rerankerApplied: rerankerResult.applied,
+        rerankerProvider: rerankerResult.provider,
+        rerankerModel: rerankerResult.model,
+        rerankerFallbackReason: rerankerResult.fallbackReason,
         topKBefore,
         topKAfter,
         similarityThreshold,
+        rerankerTopN,
+        rerankerMinScore,
         fetchedCount: rows.length,
         thresholdPassedCount: thresholdPassed.length,
         thresholdFilteredCount,
         heuristicFilteredCount,
+        rerankerInputCount: rerankerInput.length,
+        rerankerFilteredCount,
         dedupedCount: deduped.length,
         finalCount: items.length,
       } satisfies RagSearchMeta,
@@ -1092,6 +1161,7 @@ export class RagService {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       select: {
+        defaultModel: true,
         projectMemory: {
           select: { preferencesJson: true },
         },
@@ -1099,11 +1169,24 @@ export class RagService {
     });
 
     const preferences = (project?.projectMemory?.preferencesJson ?? {}) as Record<string, unknown>;
+    const apiSettings = this.asRecord(preferences.apiSettings);
     const ragSearch = this.asRecord(preferences.ragSearch);
     const postProcessingEnabled =
       typeof ragSearch.postProcessingEnabled === 'boolean'
         ? ragSearch.postProcessingEnabled
         : true;
+    const similarityThresholdEnabled =
+      typeof ragSearch.similarityThresholdEnabled === 'boolean'
+        ? ragSearch.similarityThresholdEnabled
+        : postProcessingEnabled;
+    const heuristicEnabled =
+      typeof ragSearch.heuristicEnabled === 'boolean'
+        ? ragSearch.heuristicEnabled
+        : postProcessingEnabled;
+    const rerankerEnabled =
+      typeof ragSearch.rerankerEnabled === 'boolean'
+        ? ragSearch.rerankerEnabled
+        : false;
 
     const topKAfter = this.readFiniteNumber(
       ragSearch.topKAfter,
@@ -1115,12 +1198,68 @@ export class RagService {
       ragSearch.similarityThreshold,
       Number(process.env.RAG_SEARCH_MAX_DISTANCE || 0.45),
     );
+    const rerankerTopN = this.readFiniteNumber(
+      ragSearch.rerankerTopN,
+      Number(process.env.RAG_RERANKER_TOP_N || Math.min(Math.max(topKAfter * 2, 10), 50)),
+    );
+    const rerankerMinScore = this.readFiniteNumber(
+      ragSearch.rerankerMinScore,
+      Number(process.env.RAG_RERANKER_MIN_SCORE || 0),
+    );
+    const rerankerProvider = String(
+      ragSearch.rerankerProvider
+      || process.env.RAG_RERANKER_PROVIDER
+      || apiSettings.provider
+      || 'openai',
+    ).trim().toLowerCase();
+    const rerankerModel = String(
+      ragSearch.rerankerModel
+      || process.env.RAG_RERANKER_MODEL
+      || project?.defaultModel
+      || 'gpt-4.1-mini',
+    ).trim();
+    const rerankerApiKey = String(
+      ragSearch.rerankerApiKey
+      || process.env.RAG_RERANKER_API_KEY
+      || apiSettings.apiKey
+      || '',
+    ).trim();
+    const rerankerBaseUrl = String(
+      ragSearch.rerankerBaseUrl
+      || process.env.RAG_RERANKER_BASE_URL
+      || (rerankerProvider === 'openrouter'
+        ? (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1')
+        : (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1'))
+      || '',
+    ).trim();
+    const rerankerTimeoutMs = Math.max(
+      1000,
+      Math.min(
+        Math.trunc(this.readFiniteNumber(ragSearch.rerankerTimeoutMs, Number(process.env.RAG_RERANKER_TIMEOUT_MS || 15000))),
+        120000,
+      ),
+    );
 
     return {
       postProcessingEnabled,
+      similarityThresholdEnabled,
+      heuristicEnabled,
+      rerankerEnabled,
       topKBefore: Math.max(topKAfter, Math.min(topKBefore, 100)),
       topKAfter: Math.min(Math.max(topKAfter, 1), 50),
       similarityThreshold: Math.min(Math.max(similarityThreshold, 0), 2),
+      rerankerTopN: Math.max(1, Math.min(Math.trunc(rerankerTopN), 100)),
+      rerankerMinScore: Math.min(Math.max(rerankerMinScore, 0), 1),
+      rerankerConfig: {
+        enabled: rerankerEnabled,
+        provider: rerankerProvider,
+        model: rerankerModel,
+        apiKey: rerankerApiKey,
+        baseUrl: rerankerBaseUrl,
+        topN: Math.max(1, Math.min(Math.trunc(rerankerTopN), 100)),
+        minScore: Math.min(Math.max(rerankerMinScore, 0), 1),
+        timeoutMs: rerankerTimeoutMs,
+      },
     };
   }
 
@@ -1134,6 +1273,9 @@ export class RagService {
       startLine: item.startLine,
       endLine: item.endLine,
       distance: Number(item.distance),
+      heuristicScore: typeof item.heuristicScore === 'number' ? Number(item.heuristicScore) : undefined,
+      rerankerScore: typeof item.rerankerScore === 'number' ? Number(item.rerankerScore) : undefined,
+      rerankerReason: item.rerankerReason || undefined,
     }));
 
     await this.prisma.promptLog.create({

@@ -83,9 +83,49 @@ export class RagMcpService {
             .max(2)
             .optional()
             .describe('Maximum vector distance allowed. Lower is stricter.'),
+          similarityThresholdEnabled: z
+            .boolean()
+            .optional()
+            .describe('Whether the vector-distance threshold stage should be applied.'),
+          heuristicEnabled: z
+            .boolean()
+            .optional()
+            .describe('Whether heuristic reranking/filtering should be applied after retrieval.'),
+          rerankerEnabled: z
+            .boolean()
+            .optional()
+            .describe('Reserved for a model-based reranker stage after heuristic filtering.'),
+          rerankerTopN: z
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe('How many candidates should be passed into the reranker stage.'),
+          rerankerMinScore: z
+            .number()
+            .min(0)
+            .max(1)
+            .optional()
+            .describe('Minimum reranker score to keep a result after reranking.'),
         },
       },
-      async ({ projectId, runId, branchId, chatId, query, limit, topKBefore, topKAfter, similarityThreshold }) => {
+      async ({
+        projectId,
+        runId,
+        branchId,
+        chatId,
+        query,
+        limit,
+        topKBefore,
+        topKAfter,
+        similarityThreshold,
+        similarityThresholdEnabled,
+        heuristicEnabled,
+        rerankerEnabled,
+        rerankerTopN,
+        rerankerMinScore,
+      }) => {
         const result = await this.ragService.search({
           projectId,
           runId,
@@ -96,6 +136,11 @@ export class RagMcpService {
           topKBefore,
           topKAfter,
           similarityThreshold,
+          similarityThresholdEnabled,
+          heuristicEnabled,
+          rerankerEnabled,
+          rerankerTopN,
+          rerankerMinScore,
         });
 
         if (result.items.length === 0) {

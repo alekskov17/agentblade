@@ -49,13 +49,24 @@ function renderMessage(msg: unknown, i: number) {
 
 type RagSearchMeta = {
   postProcessingEnabled?: boolean;
+  similarityThresholdEnabled?: boolean;
+  heuristicEnabled?: boolean;
+  rerankerEnabled?: boolean;
+  rerankerApplied?: boolean;
+  rerankerProvider?: string;
+  rerankerModel?: string;
+  rerankerFallbackReason?: string;
   topKBefore?: number;
   topKAfter?: number;
   similarityThreshold?: number;
+  rerankerTopN?: number;
+  rerankerMinScore?: number;
   fetchedCount?: number;
   thresholdPassedCount?: number;
   thresholdFilteredCount?: number;
   heuristicFilteredCount?: number;
+  rerankerInputCount?: number;
+  rerankerFilteredCount?: number;
   dedupedCount?: number;
   finalCount?: number;
 };
@@ -66,6 +77,9 @@ type RagSearchItem = {
   startLine?: number;
   endLine?: number;
   distance?: number;
+  heuristicScore?: number;
+  rerankerScore?: number;
+  rerankerReason?: string;
 };
 
 function parseRagResponse(response: string | null): { meta?: RagSearchMeta; selectedItems?: RagSearchItem[] } | null {
@@ -118,16 +132,32 @@ export function PromptLogDetailSlide({ payload }: { payload: Record<string, unkn
           <div className="item-title" style={{ marginBottom: 8 }}>RAG Retrieval</div>
           <div className="kv-grid">
             <div className="kv-row"><div className="kv-label">Post-processing</div><div className="kv-value">{ragMeta.postProcessingEnabled === false ? "off" : "on"}</div></div>
+            <div className="kv-row"><div className="kv-label">Threshold stage</div><div className="kv-value">{ragMeta.similarityThresholdEnabled === false ? "off" : "on"}</div></div>
+            <div className="kv-row"><div className="kv-label">Heuristic stage</div><div className="kv-value">{ragMeta.heuristicEnabled === false ? "off" : "on"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker stage</div><div className="kv-value">{ragMeta.rerankerEnabled === true ? "on" : "off"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker applied</div><div className="kv-value">{ragMeta.rerankerApplied === true ? "yes" : "no"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker provider</div><div className="kv-value">{ragMeta.rerankerProvider ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker model</div><div className="kv-value">{ragMeta.rerankerModel ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Top-K Before</div><div className="kv-value">{ragMeta.topKBefore ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Top-K After</div><div className="kv-value">{ragMeta.topKAfter ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Threshold</div><div className="kv-value">{fmtNumber(ragMeta.similarityThreshold)}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker Top-N</div><div className="kv-value">{ragMeta.rerankerTopN ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker Min Score</div><div className="kv-value">{fmtNumber(ragMeta.rerankerMinScore)}</div></div>
             <div className="kv-row"><div className="kv-label">Fetched</div><div className="kv-value">{ragMeta.fetchedCount ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">After threshold</div><div className="kv-value">{ragMeta.thresholdPassedCount ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Threshold filtered</div><div className="kv-value">{ragMeta.thresholdFilteredCount ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Heuristic filtered</div><div className="kv-value">{ragMeta.heuristicFilteredCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker input</div><div className="kv-value">{ragMeta.rerankerInputCount ?? "—"}</div></div>
+            <div className="kv-row"><div className="kv-label">Reranker filtered</div><div className="kv-value">{ragMeta.rerankerFilteredCount ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Deduped</div><div className="kv-value">{ragMeta.dedupedCount ?? "—"}</div></div>
             <div className="kv-row"><div className="kv-label">Final</div><div className="kv-value">{ragMeta.finalCount ?? "—"}</div></div>
           </div>
+
+          {ragMeta.rerankerFallbackReason && (
+            <div className="hint" style={{ marginTop: 10 }}>
+              Reranker fallback: {ragMeta.rerankerFallbackReason}
+            </div>
+          )}
 
           {ragItems.length > 0 && (
             <div style={{ marginTop: 14 }}>
@@ -143,7 +173,14 @@ export function PromptLogDetailSlide({ payload }: { payload: Record<string, unkn
                     </div>
                     <div className="hint" style={{ marginTop: 4, fontSize: 11 }}>
                       lines {item.startLine ?? "—"}-{item.endLine ?? "—"} · distance {fmtNumber(item.distance, 4)}
+                      {" · "}heuristic {fmtNumber(item.heuristicScore, 2)}
+                      {" · "}reranker {fmtNumber(item.rerankerScore, 2)}
                     </div>
+                    {item.rerankerReason && (
+                      <div className="hint" style={{ marginTop: 4, fontSize: 11 }}>
+                        {item.rerankerReason}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

@@ -32,9 +32,18 @@ export interface ProjectMemory {
     responseStyle?: string;
     ragSearch?: {
       postProcessingEnabled?: boolean;
+      similarityThresholdEnabled?: boolean;
+      heuristicEnabled?: boolean;
+      rerankerEnabled?: boolean;
       topKBefore?: number;
       topKAfter?: number;
       similarityThreshold?: number;
+      rerankerTopN?: number;
+      rerankerMinScore?: number;
+      rerankerProvider?: string;
+      rerankerModel?: string;
+      rerankerBaseUrl?: string;
+      rerankerTimeoutMs?: number;
     };
     mcpServers?: McpServer[];
     mcpServersManual?: McpServer[];

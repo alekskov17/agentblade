@@ -205,13 +205,32 @@ function getProjectRagSettings(project) {
     ? project.projectMemory.preferencesJson
     : {};
   const ragSearch = isRecord(preferences.ragSearch) ? preferences.ragSearch : {};
+  const postProcessingEnabled = ragSearch.postProcessingEnabled !== false;
 
   return {
-    postProcessingEnabled: ragSearch.postProcessingEnabled !== false,
+    postProcessingEnabled,
+    similarityThresholdEnabled:
+      typeof ragSearch.similarityThresholdEnabled === "boolean"
+        ? ragSearch.similarityThresholdEnabled
+        : postProcessingEnabled,
+    heuristicEnabled:
+      typeof ragSearch.heuristicEnabled === "boolean"
+        ? ragSearch.heuristicEnabled
+        : postProcessingEnabled,
+    rerankerEnabled:
+      typeof ragSearch.rerankerEnabled === "boolean"
+        ? ragSearch.rerankerEnabled
+        : false,
     topKBefore: Number.isFinite(Number(ragSearch.topKBefore)) ? Number(ragSearch.topKBefore) : null,
     topKAfter: Number.isFinite(Number(ragSearch.topKAfter)) ? Number(ragSearch.topKAfter) : null,
     similarityThreshold: Number.isFinite(Number(ragSearch.similarityThreshold))
       ? Number(ragSearch.similarityThreshold)
+      : null,
+    rerankerTopN: Number.isFinite(Number(ragSearch.rerankerTopN))
+      ? Number(ragSearch.rerankerTopN)
+      : null,
+    rerankerMinScore: Number.isFinite(Number(ragSearch.rerankerMinScore))
+      ? Number(ragSearch.rerankerMinScore)
       : null,
   };
 }

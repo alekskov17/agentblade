@@ -416,6 +416,33 @@ export class ProjectsService {
         ...(input.ragPostProcessingEnabled !== undefined
           ? { postProcessingEnabled: input.ragPostProcessingEnabled }
           : {}),
+        ...(input.ragSimilarityThresholdEnabled !== undefined
+          ? { similarityThresholdEnabled: input.ragSimilarityThresholdEnabled }
+          : {}),
+        ...(input.ragHeuristicEnabled !== undefined
+          ? { heuristicEnabled: input.ragHeuristicEnabled }
+          : {}),
+        ...(input.ragRerankerEnabled !== undefined
+          ? { rerankerEnabled: input.ragRerankerEnabled }
+          : {}),
+        ...(input.ragRerankerTopN !== undefined
+          ? { rerankerTopN: input.ragRerankerTopN }
+          : {}),
+        ...(input.ragRerankerMinScore !== undefined
+          ? { rerankerMinScore: input.ragRerankerMinScore }
+          : {}),
+        ...(input.ragRerankerProvider !== undefined
+          ? { rerankerProvider: input.ragRerankerProvider }
+          : {}),
+        ...(input.ragRerankerModel !== undefined
+          ? { rerankerModel: input.ragRerankerModel }
+          : {}),
+        ...(input.ragRerankerBaseUrl !== undefined
+          ? { rerankerBaseUrl: input.ragRerankerBaseUrl }
+          : {}),
+        ...(input.ragRerankerTimeoutMs !== undefined
+          ? { rerankerTimeoutMs: input.ragRerankerTimeoutMs }
+          : {}),
       },
       mcpAdapterIds: currentAdapterIds,
       mcpServersManual: currentMcpServers,

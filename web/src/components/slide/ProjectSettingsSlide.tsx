@@ -5,6 +5,7 @@ import { useAppStore } from "@/store";
 
 const MODELS = ["gpt-5.5", "gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "claude-opus-4-8", "claude-sonnet-4-6"];
 const PROVIDERS = ["openai", "openrouter", "anthropic", "custom"];
+const RERANKER_PROVIDERS = ["openai", "openrouter", "custom"];
 
 export function ProjectSettingsSlide() {
   const { selectedProjectId, closeSlidePanel, openSlidePanel } = useAppStore();
@@ -18,10 +19,23 @@ export function ProjectSettingsSlide() {
   const [model, setModel] = useState(project?.defaultModel ?? "gpt-4.1-mini");
   const [provider, setProvider] = useState(String(apiSettings.provider ?? "openai"));
   const [apiKey, setApiKey] = useState(String(apiSettings.apiKey ?? ""));
-  const [ragPostProcessingEnabled, setRagPostProcessingEnabled] = useState(ragSearch.postProcessingEnabled !== false);
+  const fallbackPostProcessingEnabled = ragSearch.postProcessingEnabled !== false;
+  const [ragSimilarityThresholdEnabled, setRagSimilarityThresholdEnabled] = useState(
+    ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled,
+  );
+  const [ragHeuristicEnabled, setRagHeuristicEnabled] = useState(
+    ragSearch.heuristicEnabled !== false && fallbackPostProcessingEnabled,
+  );
+  const [ragRerankerEnabled, setRagRerankerEnabled] = useState(ragSearch.rerankerEnabled === true);
   const [ragTopKBefore, setRagTopKBefore] = useState(String(ragSearch.topKBefore ?? 20));
   const [ragTopKAfter, setRagTopKAfter] = useState(String(ragSearch.topKAfter ?? 10));
   const [ragSimilarityThreshold, setRagSimilarityThreshold] = useState(String(ragSearch.similarityThreshold ?? 0.45));
+  const [ragRerankerTopN, setRagRerankerTopN] = useState(String(ragSearch.rerankerTopN ?? 10));
+  const [ragRerankerMinScore, setRagRerankerMinScore] = useState(String(ragSearch.rerankerMinScore ?? 0));
+  const [ragRerankerProvider, setRagRerankerProvider] = useState(String(ragSearch.rerankerProvider ?? apiSettings.provider ?? "openai"));
+  const [ragRerankerModel, setRagRerankerModel] = useState(String(ragSearch.rerankerModel ?? project?.defaultModel ?? "gpt-4.1-mini"));
+  const [ragRerankerBaseUrl, setRagRerankerBaseUrl] = useState(String(ragSearch.rerankerBaseUrl ?? ""));
+  const [ragRerankerTimeoutMs, setRagRerankerTimeoutMs] = useState(String(ragSearch.rerankerTimeoutMs ?? 15000));
 
   if (!project) return <div style={{ padding: 16 }} className="hint">Проект не выбран.</div>;
 
@@ -29,21 +43,57 @@ export function ProjectSettingsSlide() {
     setModel(project.defaultModel ?? "gpt-4.1-mini");
     setProvider(String(apiSettings.provider ?? "openai"));
     setApiKey(String(apiSettings.apiKey ?? ""));
-    setRagPostProcessingEnabled(ragSearch.postProcessingEnabled !== false);
+    setRagSimilarityThresholdEnabled(ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled);
+    setRagHeuristicEnabled(ragSearch.heuristicEnabled !== false && fallbackPostProcessingEnabled);
+    setRagRerankerEnabled(ragSearch.rerankerEnabled === true);
     setRagTopKBefore(String(ragSearch.topKBefore ?? 20));
     setRagTopKAfter(String(ragSearch.topKAfter ?? 10));
     setRagSimilarityThreshold(String(ragSearch.similarityThreshold ?? 0.45));
-  }, [project.id, project.defaultModel, apiSettings.provider, apiSettings.apiKey, ragSearch.postProcessingEnabled, ragSearch.topKBefore, ragSearch.topKAfter, ragSearch.similarityThreshold]);
+    setRagRerankerTopN(String(ragSearch.rerankerTopN ?? 10));
+    setRagRerankerMinScore(String(ragSearch.rerankerMinScore ?? 0));
+    setRagRerankerProvider(String(ragSearch.rerankerProvider ?? apiSettings.provider ?? "openai"));
+    setRagRerankerModel(String(ragSearch.rerankerModel ?? project.defaultModel ?? "gpt-4.1-mini"));
+    setRagRerankerBaseUrl(String(ragSearch.rerankerBaseUrl ?? ""));
+    setRagRerankerTimeoutMs(String(ragSearch.rerankerTimeoutMs ?? 15000));
+  }, [
+    project.id,
+    project.defaultModel,
+    apiSettings.provider,
+    apiSettings.apiKey,
+    ragSearch.postProcessingEnabled,
+    ragSearch.similarityThresholdEnabled,
+    ragSearch.heuristicEnabled,
+    ragSearch.rerankerEnabled,
+    ragSearch.topKBefore,
+    ragSearch.topKAfter,
+    ragSearch.similarityThreshold,
+    ragSearch.rerankerTopN,
+    ragSearch.rerankerMinScore,
+    ragSearch.rerankerProvider,
+    ragSearch.rerankerModel,
+    ragSearch.rerankerBaseUrl,
+    ragSearch.rerankerTimeoutMs,
+    fallbackPostProcessingEnabled,
+  ]);
 
   const save = async () => {
     await saveSettings({
       defaultModel: model,
       apiProvider: provider,
       apiKey,
-      ragPostProcessingEnabled,
+      ragPostProcessingEnabled: ragSimilarityThresholdEnabled || ragHeuristicEnabled || ragRerankerEnabled,
+      ragSimilarityThresholdEnabled,
+      ragHeuristicEnabled,
+      ragRerankerEnabled,
       ragTopKBefore: Number(ragTopKBefore),
       ragTopKAfter: Number(ragTopKAfter),
       ragSimilarityThreshold: Number(ragSimilarityThreshold),
+      ragRerankerTopN: Number(ragRerankerTopN),
+      ragRerankerMinScore: Number(ragRerankerMinScore),
+      ragRerankerProvider,
+      ragRerankerModel,
+      ragRerankerBaseUrl,
+      ragRerankerTimeoutMs: Number(ragRerankerTimeoutMs),
     });
     closeSlidePanel();
   };
@@ -102,13 +152,29 @@ export function ProjectSettingsSlide() {
           <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <input
               type="checkbox"
-              checked={ragPostProcessingEnabled}
-              onChange={(e) => setRagPostProcessingEnabled(e.target.checked)}
+              checked={ragSimilarityThresholdEnabled}
+              onChange={(e) => setRagSimilarityThresholdEnabled(e.target.checked)}
             />
-            <span className="section-title" style={{ margin: 0 }}>Use Threshold + Heuristic Filtering</span>
+            <span className="section-title" style={{ margin: 0 }}>Use Similarity Threshold</span>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={ragHeuristicEnabled}
+              onChange={(e) => setRagHeuristicEnabled(e.target.checked)}
+            />
+            <span className="section-title" style={{ margin: 0 }}>Use Heuristic Filter</span>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={ragRerankerEnabled}
+              onChange={(e) => setRagRerankerEnabled(e.target.checked)}
+            />
+            <span className="section-title" style={{ margin: 0 }}>Use Reranker Model</span>
           </label>
           <div className="hint" style={{ marginTop: -4 }}>
-            Включено: используется threshold, heuristic и схема top-K before/after. Выключено: только raw vector top-K без фильтрации.
+            Threshold и heuristic уже работают. Reranker использует отдельный provider/model config и fallback, если внешний вызов недоступен.
           </div>
           <div>
             <div className="section-title" style={{ marginBottom: 4 }}>Top-K Before</div>
@@ -119,7 +185,7 @@ export function ProjectSettingsSlide() {
               max={100}
               value={ragTopKBefore}
               onChange={(e) => setRagTopKBefore(e.target.value)}
-              disabled={!ragPostProcessingEnabled}
+              disabled={!ragSimilarityThresholdEnabled && !ragHeuristicEnabled && !ragRerankerEnabled}
               style={{ width: "100%", boxSizing: "border-box" }}
             />
           </div>
@@ -145,7 +211,83 @@ export function ProjectSettingsSlide() {
               step="0.01"
               value={ragSimilarityThreshold}
               onChange={(e) => setRagSimilarityThreshold(e.target.value)}
-              disabled={!ragPostProcessingEnabled}
+              disabled={!ragSimilarityThresholdEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Reranker Top-N</div>
+            <input
+              className="field"
+              type="number"
+              min={1}
+              max={100}
+              value={ragRerankerTopN}
+              onChange={(e) => setRagRerankerTopN(e.target.value)}
+              disabled={!ragRerankerEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Reranker Min Score</div>
+            <input
+              className="field"
+              type="number"
+              min={0}
+              max={1}
+              step="0.01"
+              value={ragRerankerMinScore}
+              onChange={(e) => setRagRerankerMinScore(e.target.value)}
+              disabled={!ragRerankerEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Reranker Provider</div>
+            <select
+              className="select"
+              value={ragRerankerProvider}
+              onChange={(e) => setRagRerankerProvider(e.target.value)}
+              disabled={!ragRerankerEnabled}
+              style={{ width: "100%" }}
+            >
+              {RERANKER_PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Reranker Model</div>
+            <input
+              className="field"
+              list="project-model-options"
+              value={ragRerankerModel}
+              onChange={(e) => setRagRerankerModel(e.target.value)}
+              placeholder="gpt-4.1-mini"
+              disabled={!ragRerankerEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Reranker Base URL</div>
+            <input
+              className="field"
+              value={ragRerankerBaseUrl}
+              onChange={(e) => setRagRerankerBaseUrl(e.target.value)}
+              placeholder="https://api.openai.com/v1"
+              disabled={!ragRerankerEnabled}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>Reranker Timeout (ms)</div>
+            <input
+              className="field"
+              type="number"
+              min={1000}
+              max={120000}
+              step="1000"
+              value={ragRerankerTimeoutMs}
+              onChange={(e) => setRagRerankerTimeoutMs(e.target.value)}
+              disabled={!ragRerankerEnabled}
               style={{ width: "100%", boxSizing: "border-box" }}
             />
           </div>

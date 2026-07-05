@@ -11,6 +11,7 @@ import { OllamaEmbeddingProvider } from './embedding/ollama-embedding.provider';
 import { MockEmbeddingProvider } from './embedding/mock-embedding.provider';
 import { OpenAiEmbeddingProvider } from './embedding/openai-embedding.provider';
 import { ExternalRagApiKeyGuard } from './external-rag-api-key.guard';
+import { RerankerService } from './reranker.service';
 
 @Module({
   imports: [PrismaModule, QueueModule],
@@ -19,6 +20,7 @@ import { ExternalRagApiKeyGuard } from './external-rag-api-key.guard';
     RagService,
     RagMcpService,
     ChunkerService,
+    RerankerService,
     ExternalRagApiKeyGuard,
     {
       provide: EMBEDDING_PROVIDER,
@@ -35,6 +37,6 @@ import { ExternalRagApiKeyGuard } from './external-rag-api-key.guard';
       },
     },
   ],
-  exports: [RagService, ChunkerService],
+  exports: [RagService, ChunkerService, RerankerService],
 })
 export class RagModule {}
