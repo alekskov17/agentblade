@@ -443,6 +443,9 @@ export class ProjectsService {
         ...(input.ragRerankerTimeoutMs !== undefined
           ? { rerankerTimeoutMs: input.ragRerankerTimeoutMs }
           : {}),
+        ...(input.ragAlwaysUseForChat !== undefined
+          ? { alwaysUseForChat: input.ragAlwaysUseForChat }
+          : {}),
       },
       mcpAdapterIds: currentAdapterIds,
       mcpServersManual: currentMcpServers,

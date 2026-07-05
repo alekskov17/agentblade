@@ -17,7 +17,7 @@ import type { Chat, Branch } from "@/types";
 // ── Branches sub-list for a single chat ─────────────────────────────────────
 
 function BranchList({ chatId }: { chatId: string }) {
-  const { selectedBranchId, setSelectedBranch } = useAppStore();
+  const { selectedBranchId, setSelectedBranch, openSlidePanel } = useAppStore();
   const { data: branches = [] } = useBranches(chatId);
   const { mutateAsync: createBranch, isPending: creating } = useCreateBranch();
   const { mutateAsync: deleteBranch } = useDeleteBranch();
@@ -50,6 +50,16 @@ function BranchList({ chatId }: { chatId: string }) {
             onClick={() => setSelectedBranch(b.id)}
           >
             ⎇ {b.title || b.name || "main"}
+          </button>
+          <button
+            style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer",
+              color: "var(--muted, #6b7280)", fontSize: 11, padding: "1px 3px", opacity: 0.5 }}
+            title="Память ветки"
+            onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
+            onMouseLeave={(e) => (e.currentTarget.style.opacity = "0.5")}
+            onClick={() => openSlidePanel("branch-memory", { branchId: b.id })}
+          >
+            ≡
           </button>
           <button
             style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer",

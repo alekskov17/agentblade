@@ -1,12 +1,28 @@
 import { useState, useRef, useCallback } from "react";
 import { useSendMessage } from "@/hooks/useMessages";
 import { useAppStore } from "@/store";
+import { RunStatus } from "@/components/RunStatus";
+import type { ComposerMode, Task } from "@/types";
 
-export function Composer() {
+interface Props {
+  activeRun: boolean;
+  composerMode: ComposerMode;
+  composerStatusText: string;
+  currentTask: Task | null;
+  activeRunId?: string | null;
+}
+
+export function Composer({
+  activeRun,
+  composerMode,
+  composerStatusText,
+  currentTask,
+  activeRunId,
+}: Props) {
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { mutate: sendMessage, isPending } = useSendMessage();
-  const { composerMode, composerStatusText, selectedBranchId } = useAppStore();
+  const { selectedBranchId } = useAppStore();
 
   const isDisabled = isPending || composerMode !== "idle" || !selectedBranchId;
 
@@ -34,11 +50,13 @@ export function Composer() {
         gap: 8,
       }}
     >
-      {composerMode !== "idle" && (
-        <div style={{ fontSize: 12, opacity: 0.6, paddingLeft: 2 }}>
-          {composerStatusText || "Агент работает…"}
-        </div>
-      )}
+      <RunStatus
+        activeRun={activeRun}
+        composerMode={composerMode}
+        composerStatusText={composerStatusText}
+        currentTask={currentTask}
+        activeRunId={activeRunId}
+      />
 
       <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
         <textarea

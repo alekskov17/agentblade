@@ -12,6 +12,7 @@ import { TaskWorkflowEditorSlide } from "@/components/slide/TaskWorkflowEditorSl
 import { RagSourcesSlide } from "@/components/slide/RagSourcesSlide";
 import { RagSourceDetailSlide } from "@/components/slide/RagSourceDetailSlide";
 import { WorkspaceFileDetailSlide } from "@/components/slide/WorkspaceFileDetailSlide";
+import { BranchMemorySlide } from "@/components/slide/BranchMemorySlide";
 
 export function SlidePanel() {
   const { slidePanel, closeSlidePanel } = useAppStore();
@@ -84,6 +85,7 @@ function panelTitle(kind: string | null): string {
     case "rag-sources": return "RAG Sources";
     case "rag-source-detail": return "Source Detail";
     case "workspace-file-detail": return "Содержимое файла";
+    case "branch-memory": return "Память ветки";
     default: return kind ?? "Panel";
   }
 }
@@ -103,6 +105,7 @@ function PanelContent({ kind, payload }: { kind: string | null; payload: Record<
     case "rag-sources": return <RagSourcesSlide />;
     case "rag-source-detail": return <RagSourceDetailSlide payload={payload} />;
     case "workspace-file-detail": return <WorkspaceFileDetailSlide payload={payload} />;
+    case "branch-memory": return <BranchMemorySlide payload={payload} />;
     default:
       return (
         <div style={{ padding: 16 }} className="placeholder-card empty">

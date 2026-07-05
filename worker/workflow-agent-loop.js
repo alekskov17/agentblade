@@ -83,7 +83,9 @@ function looksLikeRagFirstIntent(text) {
 }
 
 function shouldForceRagFirst(taskText, tools) {
+  const options = arguments[2] || {};
   if (!hasRagTool(tools)) return false;
+  if (options.alwaysUseForChat === true) return true;
   if (!looksLikeRagFirstIntent(taskText)) return false;
   return !looksLikeExplicitWebRequest(taskText);
 }
@@ -282,7 +284,10 @@ async function runAgentLoop({
       : String(m.content || ""))
     .join("\n")
     .trim() || "Execute the task.";
-  const forceRagFirst = shouldForceRagFirst(taskText, tools);
+  const ragPreferences = (((project || {}).projectMemory || {}).preferencesJson || {}).ragSearch || {};
+  const forceRagFirst = shouldForceRagFirst(taskText, tools, {
+    alwaysUseForChat: ragPreferences.alwaysUseForChat === true,
+  });
 
   // ── Turn 1: Reasoning ────────────────────────────────────────────────────
   emit("⚙ Планирую шаги выполнения...");

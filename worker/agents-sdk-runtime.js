@@ -68,8 +68,13 @@ function looksLikeRagFirstIntent(text) {
 
 function shouldForceRagFirst(preparation) {
   const latestUserMessage = preparation?.messages?.latestUserMessage || "";
+  const alwaysUseForChat = preparation?.ragSearch?.alwaysUseForChat === true;
   if (!hasRagTool(preparation?.toolCatalog || [])) {
     return false;
+  }
+
+  if (alwaysUseForChat) {
+    return true;
   }
 
   if (!looksLikeRagFirstIntent(latestUserMessage)) {
@@ -209,6 +214,7 @@ function getProjectRagSettings(project) {
 
   return {
     postProcessingEnabled,
+    alwaysUseForChat: ragSearch.alwaysUseForChat === true,
     similarityThresholdEnabled:
       typeof ragSearch.similarityThresholdEnabled === "boolean"
         ? ragSearch.similarityThresholdEnabled

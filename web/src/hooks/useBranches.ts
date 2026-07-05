@@ -54,3 +54,29 @@ export function useRenameBranch() {
     },
   });
 }
+
+export function useUpdateBranchMemory() {
+  const qc = useQueryClient();
+  const { selectedChatId, selectedBranchId } = useAppStore();
+
+  return useMutation({
+    mutationFn: (payload: {
+      branchId: string;
+      workingMemoryGoal?: string;
+      workingMemoryCurrentTask?: string;
+      workingMemoryConstraintsJson?: unknown[];
+      workingMemoryDecisionsJson?: unknown[];
+      workingMemoryFactsJson?: Record<string, unknown>;
+      workingMemoryNotesJson?: unknown[];
+      shortTermSummary?: string;
+    }) => {
+      const { branchId, ...body } = payload;
+      return api.patch<Branch>(`/branches/${branchId}`, body);
+    },
+    onSuccess: (_data, payload) => {
+      qc.invalidateQueries({ queryKey: ["branches", selectedChatId] });
+      qc.invalidateQueries({ queryKey: ["branches", payload.branchId] });
+      qc.invalidateQueries({ queryKey: ["runs", selectedBranchId] });
+    },
+  });
+}

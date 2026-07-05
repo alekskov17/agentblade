@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { CreateBranchDto } from '../common/dto/create-branch.dto';
 import { UpdateBranchDto } from '../common/dto/update-branch.dto';
 import { ChatsService } from '../chats/chats.service';
@@ -65,6 +66,23 @@ export class BranchesService {
       where: { id },
       data: {
         ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.workingMemoryGoal !== undefined ? { workingMemoryGoal: input.workingMemoryGoal } : {}),
+        ...(input.workingMemoryCurrentTask !== undefined
+          ? { workingMemoryCurrentTask: input.workingMemoryCurrentTask }
+          : {}),
+        ...(input.workingMemoryConstraintsJson !== undefined
+          ? { workingMemoryConstraintsJson: input.workingMemoryConstraintsJson as Prisma.InputJsonValue }
+          : {}),
+        ...(input.workingMemoryDecisionsJson !== undefined
+          ? { workingMemoryDecisionsJson: input.workingMemoryDecisionsJson as Prisma.InputJsonValue }
+          : {}),
+        ...(input.workingMemoryFactsJson !== undefined
+          ? { workingMemoryFactsJson: input.workingMemoryFactsJson as Prisma.InputJsonValue }
+          : {}),
+        ...(input.workingMemoryNotesJson !== undefined
+          ? { workingMemoryNotesJson: input.workingMemoryNotesJson as Prisma.InputJsonValue }
+          : {}),
+        ...(input.shortTermSummary !== undefined ? { shortTermSummary: input.shortTermSummary } : {}),
       },
     });
   }

@@ -95,12 +95,7 @@ export class RunsService {
         contextStrategySnapshot: project.defaultContextStrategy,
         policyModeSnapshot: project.policyMode,
         summaryUsed: branch.shortTermSummary,
-        workingMemoryBlockUsed: [
-          branch.workingMemoryGoal,
-          branch.workingMemoryCurrentTask,
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        workingMemoryBlockUsed: this.buildWorkingMemoryBlock(branch),
         projectMemoryBlockUsed: JSON.stringify(
           chat.projectId === project.id ? project.projectMemory : {},
         ),
@@ -109,6 +104,51 @@ export class RunsService {
 
     await this.queueService.enqueueRun(run.id);
     return run;
+  }
+
+  private buildWorkingMemoryBlock(branch: {
+    workingMemoryGoal?: string | null;
+    workingMemoryCurrentTask?: string | null;
+    workingMemoryConstraintsJson?: unknown;
+    workingMemoryDecisionsJson?: unknown;
+    workingMemoryFactsJson?: unknown;
+    workingMemoryNotesJson?: unknown;
+    shortTermSummary?: string | null;
+  }) {
+    const blocks: string[] = [];
+
+    if (branch.workingMemoryGoal) {
+      blocks.push(`Goal:\n${branch.workingMemoryGoal}`);
+    }
+
+    if (branch.workingMemoryCurrentTask) {
+      blocks.push(`Current task:\n${branch.workingMemoryCurrentTask}`);
+    }
+
+    if (Array.isArray(branch.workingMemoryConstraintsJson) && branch.workingMemoryConstraintsJson.length) {
+      blocks.push(`Constraints:\n${JSON.stringify(branch.workingMemoryConstraintsJson, null, 2)}`);
+    }
+
+    if (Array.isArray(branch.workingMemoryDecisionsJson) && branch.workingMemoryDecisionsJson.length) {
+      blocks.push(`Decisions:\n${JSON.stringify(branch.workingMemoryDecisionsJson, null, 2)}`);
+    }
+
+    if (branch.workingMemoryFactsJson && typeof branch.workingMemoryFactsJson === 'object') {
+      const facts = JSON.stringify(branch.workingMemoryFactsJson, null, 2);
+      if (facts !== '{}' && facts !== 'null') {
+        blocks.push(`Facts:\n${facts}`);
+      }
+    }
+
+    if (Array.isArray(branch.workingMemoryNotesJson) && branch.workingMemoryNotesJson.length) {
+      blocks.push(`Notes:\n${JSON.stringify(branch.workingMemoryNotesJson, null, 2)}`);
+    }
+
+    if (branch.shortTermSummary) {
+      blocks.push(`Recent summary:\n${branch.shortTermSummary}`);
+    }
+
+    return blocks.join('\n\n');
   }
 
   async updateStatus(id: string, input: UpdateRunStatusDto) {

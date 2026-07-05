@@ -30,6 +30,7 @@ export function invalidateBranch(qc: ReturnType<typeof useQueryClient>, branchId
   qc.invalidateQueries({ queryKey: ["messages", branchId] });
   qc.invalidateQueries({ queryKey: ["runs", branchId] });
   qc.invalidateQueries({ queryKey: ["tasks", branchId] });
+  qc.invalidateQueries({ queryKey: ["branches"] });
 }
 
 export function useSendMessage() {

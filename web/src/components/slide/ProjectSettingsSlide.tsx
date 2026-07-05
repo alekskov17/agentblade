@@ -27,6 +27,7 @@ export function ProjectSettingsSlide() {
     ragSearch.heuristicEnabled !== false && fallbackPostProcessingEnabled,
   );
   const [ragRerankerEnabled, setRagRerankerEnabled] = useState(ragSearch.rerankerEnabled === true);
+  const [ragAlwaysUseForChat, setRagAlwaysUseForChat] = useState(ragSearch.alwaysUseForChat === true);
   const [ragTopKBefore, setRagTopKBefore] = useState(String(ragSearch.topKBefore ?? 20));
   const [ragTopKAfter, setRagTopKAfter] = useState(String(ragSearch.topKAfter ?? 10));
   const [ragSimilarityThreshold, setRagSimilarityThreshold] = useState(String(ragSearch.similarityThreshold ?? 0.45));
@@ -46,6 +47,7 @@ export function ProjectSettingsSlide() {
     setRagSimilarityThresholdEnabled(ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled);
     setRagHeuristicEnabled(ragSearch.heuristicEnabled !== false && fallbackPostProcessingEnabled);
     setRagRerankerEnabled(ragSearch.rerankerEnabled === true);
+    setRagAlwaysUseForChat(ragSearch.alwaysUseForChat === true);
     setRagTopKBefore(String(ragSearch.topKBefore ?? 20));
     setRagTopKAfter(String(ragSearch.topKAfter ?? 10));
     setRagSimilarityThreshold(String(ragSearch.similarityThreshold ?? 0.45));
@@ -64,6 +66,7 @@ export function ProjectSettingsSlide() {
     ragSearch.similarityThresholdEnabled,
     ragSearch.heuristicEnabled,
     ragSearch.rerankerEnabled,
+    ragSearch.alwaysUseForChat,
     ragSearch.topKBefore,
     ragSearch.topKAfter,
     ragSearch.similarityThreshold,
@@ -85,6 +88,7 @@ export function ProjectSettingsSlide() {
       ragSimilarityThresholdEnabled,
       ragHeuristicEnabled,
       ragRerankerEnabled,
+      ragAlwaysUseForChat,
       ragTopKBefore: Number(ragTopKBefore),
       ragTopKAfter: Number(ragTopKAfter),
       ragSimilarityThreshold: Number(ragSimilarityThreshold),
@@ -173,8 +177,16 @@ export function ProjectSettingsSlide() {
             />
             <span className="section-title" style={{ margin: 0 }}>Use Reranker Model</span>
           </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={ragAlwaysUseForChat}
+              onChange={(e) => setRagAlwaysUseForChat(e.target.checked)}
+            />
+            <span className="section-title" style={{ margin: 0 }}>Always Use RAG First In Chat</span>
+          </label>
           <div className="hint" style={{ marginTop: -4 }}>
-            Threshold и heuristic уже работают. Reranker использует отдельный provider/model config и fallback, если внешний вызов недоступен.
+            Для этого проекта можно принудительно запускать `rag_search` перед каждым chat turn. Threshold и heuristic уже работают. Reranker использует отдельный provider/model config и fallback, если внешний вызов недоступен.
           </div>
           <div>
             <div className="section-title" style={{ marginBottom: 4 }}>Top-K Before</div>

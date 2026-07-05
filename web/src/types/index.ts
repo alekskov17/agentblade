@@ -35,6 +35,7 @@ export interface ProjectMemory {
       similarityThresholdEnabled?: boolean;
       heuristicEnabled?: boolean;
       rerankerEnabled?: boolean;
+      alwaysUseForChat?: boolean;
       topKBefore?: number;
       topKAfter?: number;
       similarityThreshold?: number;
@@ -69,6 +70,13 @@ export interface Branch {
   chatId: string;
   projectId?: string;
   isDefault?: boolean;
+  workingMemoryGoal?: string;
+  workingMemoryCurrentTask?: string;
+  workingMemoryConstraintsJson?: unknown[];
+  workingMemoryDecisionsJson?: unknown[];
+  workingMemoryFactsJson?: Record<string, unknown>;
+  workingMemoryNotesJson?: unknown[];
+  shortTermSummary?: string;
   createdAt?: string;
 }
 

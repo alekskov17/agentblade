@@ -103,4 +103,9 @@ export class UpdateProjectSettingsDto {
   @Min(1000)
   @Max(120000)
   ragRerankerTimeoutMs?: number;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  ragAlwaysUseForChat?: boolean;
 }

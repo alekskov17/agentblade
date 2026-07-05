@@ -1878,9 +1878,14 @@ function plannerLooksLikeRagFirstIntent(text) {
 }
 
 function shouldPlannerForceRagFirst(messages, tools) {
+  const preferences = this && this.projectPreferences ? this.projectPreferences : null;
   const text = messagesToPlannerText(messages);
   if (!plannerHasRagTool(tools)) {
     return false;
+  }
+
+  if (preferences && preferences.alwaysUseForChat === true) {
+    return true;
   }
 
   if (!plannerLooksLikeRagFirstIntent(text)) {
@@ -1894,7 +1899,8 @@ function buildMcpToolPlannerInstructions(run, project, tools, messages = []) {
   const nowIso = new Date().toISOString();
   const in5min = new Date(Date.now() + 5 * 60 * 1000).toISOString();
   const in1h = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-  const forceRagFirst = shouldPlannerForceRagFirst(messages, tools);
+  const projectPreferences = (((project || {}).projectMemory || {}).preferencesJson || {}).ragSearch || {};
+  const forceRagFirst = shouldPlannerForceRagFirst.call({ projectPreferences }, messages, tools);
   const parts = [
     "You are selecting whether an MCP tool must be used before answering the user.",
     "Choose at most one MCP tool call.",
