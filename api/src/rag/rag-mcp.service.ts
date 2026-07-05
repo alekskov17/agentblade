@@ -143,14 +143,41 @@ export class RagMcpService {
           rerankerMinScore,
         });
 
+        const sources = result.items.map((item) => ({
+          source: item.path,
+          section: item.symbolName || `lines ${item.startLine}-${item.endLine}`,
+          chunk_id: item.id,
+        }));
+        const quotes = result.items.map((item) => ({
+          chunk_id: item.id,
+          source: item.path,
+          section: item.symbolName || `lines ${item.startLine}-${item.endLine}`,
+          quote: item.content.slice(0, 400),
+        }));
+
         if (result.items.length === 0) {
           return {
             content: [
               {
                 type: 'text',
-                text: `No indexed content found for query: "${query}". The project may not have a RAG knowledge source indexed yet.`,
+                text:
+                  `Не знаю. Уточните запрос.\n\n`
+                  + `Источники:\n- нет релевантных источников\n\n`
+                  + `Цитаты:\n- нет релевантных цитат`,
               },
             ],
+            structuredContent: {
+              items: [],
+              count: 0,
+              meta: result.meta,
+              sources: [],
+              quotes: [],
+              policy: {
+                mustAnswerWithSources: true,
+                mustAnswerWithQuotes: true,
+                fallback: 'say_dont_know_and_ask_to_clarify',
+              },
+            },
           };
         }
 
@@ -159,6 +186,8 @@ export class RagMcpService {
             (item, i) =>
               `### Result ${i + 1}\n` +
               `**File:** \`${item.path}\` (lines ${item.startLine}–${item.endLine})\n` +
+              `**Section:** ${item.symbolName || `lines ${item.startLine}-${item.endLine}`}\n` +
+              `**Chunk ID:** ${item.id}\n` +
               `**Relevance distance:** ${Number(item.distance).toFixed(4)}\n\n` +
               '```\n' +
               item.content +
@@ -172,6 +201,13 @@ export class RagMcpService {
             items: result.items,
             count: result.items.length,
             meta: result.meta,
+            sources,
+            quotes,
+            policy: {
+              mustAnswerWithSources: true,
+              mustAnswerWithQuotes: true,
+              fallback: 'say_dont_know_and_ask_to_clarify',
+            },
           },
         };
       },

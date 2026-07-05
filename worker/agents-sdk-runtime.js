@@ -354,7 +354,10 @@ function buildLaneInstructions(preparation) {
     common.push(
       "This lane is project_knowledge.",
       "Prefer RAG or project knowledge tools first.",
-      "Use external search only when project knowledge is insufficient."
+      "Use external search only when project knowledge is insufficient.",
+      "For the final answer, ALWAYS return exactly these sections in Russian: 'Ответ:', 'Источники:', 'Цитаты:'.",
+      "Every project-knowledge answer must include sources with source + section + chunk_id, and quotes taken from retrieved chunks.",
+      "If the retrieved RAG relevance is insufficient or there are no valid sources/quotes, you MUST answer: 'Не знаю. Уточните запрос.'"
     );
   } else if (normalizedLane === "external_research") {
     common.push(
@@ -409,6 +412,8 @@ function buildRetryInput(messages, reason) {
     "Retry the task.",
     "You must call server=system-rag tool=rag_search before producing the final answer.",
     "If rag_search returns weak or irrelevant matches, say that the search returned low-quality results and show the best matches briefly.",
+    "The final answer must contain exactly these sections: 'Ответ:', 'Источники:', 'Цитаты:'.",
+    "If there are no valid sources or quotes, answer: 'Не знаю. Уточните запрос.'",
   ].join("\n");
 }
 
@@ -519,6 +524,157 @@ function extractArtifactPaths(text) {
   ));
 }
 
+function extractRagStructuredPayload(items = []) {
+  for (const item of Array.isArray(items) ? items : []) {
+    const raw = isRecord(item?.rawItem) ? item.rawItem : {};
+    const toolName = cleanSingleLine(
+      item?.name
+      || item?.toolName
+      || raw?.name
+      || raw?.tool_name
+      || raw?.toolName
+      || "",
+      160,
+    );
+    if (toolName !== "system-rag__rag_search") {
+      continue;
+    }
+
+    const structured = raw?.structuredContent !== undefined
+      ? raw.structuredContent
+      : item?.structuredContent;
+    if (isRecord(structured)) {
+      return structured;
+    }
+  }
+  return null;
+}
+
+function hasRagResponseSections(text) {
+  const value = String(text || "");
+  return /(^|\n)Ответ:\s*/i.test(value)
+    && /(^|\n)Источники:\s*/i.test(value)
+    && /(^|\n)Цитаты:\s*/i.test(value);
+}
+
+function sanitizeRagAnswerText(text) {
+  const value = String(text || "").trim();
+  if (!value) {
+    return "";
+  }
+
+  return value
+    .replace(/(^|\n)Источники:[\s\S]*$/i, "")
+    .replace(/(^|\n)Цитаты:[\s\S]*$/i, "")
+    .replace(/(^|\n)Ответ:\s*/i, "")
+    .trim();
+}
+
+function normalizeRagSources(payload) {
+  const sources = Array.isArray(payload?.sources) ? payload.sources : [];
+  if (sources.length > 0) {
+    return sources.map((item) => ({
+      source: cleanSingleLine(item?.source || "", 400),
+      section: cleanSingleLine(item?.section || "", 200),
+      chunk_id: cleanSingleLine(item?.chunk_id || "", 120),
+    })).filter((item) => item.source || item.section || item.chunk_id);
+  }
+
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  return items.map((item) => ({
+    source: cleanSingleLine(item?.path || "", 400),
+    section: cleanSingleLine(item?.symbolName || `lines ${item?.startLine || "?"}-${item?.endLine || "?"}`, 200),
+    chunk_id: cleanSingleLine(item?.id || "", 120),
+  })).filter((item) => item.source || item.section || item.chunk_id);
+}
+
+function normalizeRagQuotes(payload) {
+  const quotes = Array.isArray(payload?.quotes) ? payload.quotes : [];
+  if (quotes.length > 0) {
+    return quotes.map((item) => ({
+      chunk_id: cleanSingleLine(item?.chunk_id || "", 120),
+      source: cleanSingleLine(item?.source || "", 400),
+      section: cleanSingleLine(item?.section || "", 200),
+      quote: cleanSingleLine(item?.quote || "", 320),
+    })).filter((item) => item.quote);
+  }
+
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  return items.map((item) => ({
+    chunk_id: cleanSingleLine(item?.id || "", 120),
+    source: cleanSingleLine(item?.path || "", 400),
+    section: cleanSingleLine(item?.symbolName || `lines ${item?.startLine || "?"}-${item?.endLine || "?"}`, 200),
+    quote: cleanSingleLine(item?.content || "", 320),
+  })).filter((item) => item.quote);
+}
+
+function buildRagUnknownResponse(query) {
+  const normalizedQuery = cleanSingleLine(query || "", 300);
+  return [
+    "Ответ:",
+    normalizedQuery
+      ? `Не знаю. Уточните запрос: ${normalizedQuery}.`
+      : "Не знаю. Уточните запрос.",
+    "",
+    "Источники:",
+    "- нет релевантных источников",
+    "",
+    "Цитаты:",
+    "- нет релевантных цитат",
+  ].join("\n");
+}
+
+function formatRagGroundedResponse(answerText, ragPayload, query) {
+  const meta = isRecord(ragPayload?.meta) ? ragPayload.meta : {};
+  const finalCount = Number(meta.finalCount || 0);
+  const sources = normalizeRagSources(ragPayload);
+  const quotes = normalizeRagQuotes(ragPayload);
+
+  if (finalCount <= 0 || sources.length === 0 || quotes.length === 0) {
+    return buildRagUnknownResponse(query);
+  }
+
+  const answerBody = sanitizeRagAnswerText(answerText)
+    || "Найденные фрагменты частично отвечают на запрос. Ответ основан только на приведённых ниже источниках и цитатах.";
+
+  const sourcesBlock = sources.map((item) =>
+    `- source: \`${item.source || "unknown"}\` | section: ${item.section || "—"} | chunk_id: ${item.chunk_id || "—"}`
+  ).join("\n");
+  const quotesBlock = quotes.map((item) =>
+    `- [${item.chunk_id || "—"}] ${item.quote || ""}`
+  ).join("\n");
+
+  return [
+    "Ответ:",
+    answerBody,
+    "",
+    "Источники:",
+    sourcesBlock || "- нет релевантных источников",
+    "",
+    "Цитаты:",
+    quotesBlock || "- нет релевантных цитат",
+  ].join("\n");
+}
+
+function enforceProjectKnowledgeResponse(finalText, newItems, query) {
+  const ragPayload = extractRagStructuredPayload(newItems);
+  if (!ragPayload) {
+    const fallback = buildRagUnknownResponse(query);
+    return {
+      finalText: fallback,
+      ragPayload: null,
+      valid: hasRagResponseSections(fallback),
+    };
+  }
+
+  const formatted = formatRagGroundedResponse(finalText, ragPayload, query);
+  return {
+    finalText: formatted,
+    ragPayload,
+    valid: hasRagResponseSections(formatted),
+  };
+}
+
 async function runProjectAgent({ run: workerRun, project, lane, messages }) {
   const preparation = await buildAgentPreparationContext({
     run: workerRun,
@@ -620,7 +776,15 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
       toolItems = summarizeSdkToolItems(result?.newItems || []);
     }
 
-    const finalText = String(result?.finalOutput || "").trim();
+    const initialFinalText = String(result?.finalOutput || "").trim();
+    const enforcedRagResponse = preparation.lane === "project_knowledge"
+      ? enforceProjectKnowledgeResponse(
+          initialFinalText,
+          result?.newItems || [],
+          preparation?.messages?.latestUserMessage || "",
+        )
+      : null;
+    const finalText = enforcedRagResponse?.finalText || initialFinalText;
     const artifactPaths = extractArtifactPaths(finalText);
     const usedSources = uniqueStrings(itemsSummary.toolNames.map((name) => {
       if (name.startsWith("system-rag")) return "rag";
@@ -644,6 +808,8 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
         responseId: result?.lastResponseId || "",
         itemTypes: itemsSummary.itemTypes,
         itemCount: itemsSummary.itemCount,
+        responseSchemaValid: enforcedRagResponse ? enforcedRagResponse.valid === true : undefined,
+        ragStructuredPayloadPresent: enforcedRagResponse ? enforcedRagResponse.ragPayload != null : undefined,
         connectedServerCount: mcpManager.active.length,
         failedServerCount: mcpManager.failed.length,
         preparation,
