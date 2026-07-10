@@ -405,6 +405,7 @@ export class ProjectsService {
         ...currentApiSettings,
         ...(input.apiProvider !== undefined ? { provider: input.apiProvider } : {}),
         ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+        ...(input.apiBaseUrl !== undefined ? { baseUrl: input.apiBaseUrl } : {}),
       },
       ragSearch: {
         ...((currentPreferences.ragSearch ?? {}) as Record<string, unknown>),

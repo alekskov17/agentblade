@@ -16,7 +16,7 @@ const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
  * @param {Array}  opts.inputMessages  - Conversation history (OpenAI input format)
  * @returns {{ chosenEdgeKey: string, reasoning: string }}
  */
-async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages, _logCtx }) {
+async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, prompt, routes, inputMessages, _logCtx }) {
   if (!routes || !routes.length) {
     throw new Error("llm_router: at least one route must be defined");
   }
@@ -42,7 +42,8 @@ async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages, _log
   ].filter((l) => l !== undefined).join("\n");
 
   const t0 = Date.now();
-  const response = await fetch(`${OPENAI_BASE_URL}/responses`, {
+  const maxOutputTokens = provider === "lmstudio" ? 512 : 256;
+  const response = await fetch(`${String(baseUrl || OPENAI_BASE_URL).replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -52,7 +53,7 @@ async function runLlmRouter({ model, apiKey, prompt, routes, inputMessages, _log
       model,
       instructions,
       input: inputMessages,
-      max_output_tokens: 256,
+      max_output_tokens: maxOutputTokens,
     }),
   });
 

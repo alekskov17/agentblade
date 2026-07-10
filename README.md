@@ -139,6 +139,21 @@ Web/server платформа для AI-агента разработки, вд�
 
 ## Локальный запуск
 
+### Локальная модель через LM Studio
+
+Worker поддерживает LM Studio через OpenAI-compatible API. В LM Studio нужно
+загрузить модель и запустить Local Server с доступом из локальной сети. Для
+проекта в `Project Settings` задайте:
+
+- Model: точный id из `GET /v1/models`, например `qwen/qwen3.5-9b`;
+- API Provider: `lmstudio`;
+- API Base URL: `http://host.docker.internal:1234/v1`;
+- API Key: можно оставить пустым.
+
+Настройка хранится на уровне проекта, поэтому локальные и облачные модели можно
+использовать параллельно в разных проектах. Worker обращается к LM Studio через
+`/v1/responses`; MCP-инструменты по-прежнему исполняются самим worker.
+
 1. Поднять окружение:
 
 ```bash

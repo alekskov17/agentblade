@@ -120,6 +120,21 @@ body.page-scrollable #root {
   border-color: rgba(122,212,245,0.2);
 }
 
+.project-add-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-cyan);
+  border-color: rgba(122,212,245,0.16);
+  border-style: dashed;
+}
+
+.project-add-tab:hover {
+  color: var(--fg);
+  border-color: rgba(122,212,245,0.4);
+  background: rgba(122,212,245,0.08);
+}
+
 /* Workspace */
 .workspace {
   flex: 1;

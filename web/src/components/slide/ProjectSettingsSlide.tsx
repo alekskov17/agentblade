@@ -3,8 +3,8 @@ import { useProjects } from "@/hooks/useProjects";
 import { useSaveProjectSettings } from "@/hooks/useProjects";
 import { useAppStore } from "@/store";
 
-const MODELS = ["gpt-5.5", "gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "claude-opus-4-8", "claude-sonnet-4-6"];
-const PROVIDERS = ["openai", "openrouter", "anthropic", "custom"];
+const MODELS = ["qwen/qwen3.5-9b", "gpt-5.5", "gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "claude-opus-4-8", "claude-sonnet-4-6"];
+const PROVIDERS = ["openai", "lmstudio", "openrouter", "anthropic", "custom"];
 const RERANKER_PROVIDERS = ["openai", "openrouter", "custom"];
 
 export function ProjectSettingsSlide() {
@@ -19,6 +19,7 @@ export function ProjectSettingsSlide() {
   const [model, setModel] = useState(project?.defaultModel ?? "gpt-4.1-mini");
   const [provider, setProvider] = useState(String(apiSettings.provider ?? "openai"));
   const [apiKey, setApiKey] = useState(String(apiSettings.apiKey ?? ""));
+  const [apiBaseUrl, setApiBaseUrl] = useState(String(apiSettings.baseUrl ?? ""));
   const fallbackPostProcessingEnabled = ragSearch.postProcessingEnabled !== false;
   const [ragSimilarityThresholdEnabled, setRagSimilarityThresholdEnabled] = useState(
     ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled,
@@ -44,6 +45,7 @@ export function ProjectSettingsSlide() {
     setModel(project.defaultModel ?? "gpt-4.1-mini");
     setProvider(String(apiSettings.provider ?? "openai"));
     setApiKey(String(apiSettings.apiKey ?? ""));
+    setApiBaseUrl(String(apiSettings.baseUrl ?? ""));
     setRagSimilarityThresholdEnabled(ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled);
     setRagHeuristicEnabled(ragSearch.heuristicEnabled !== false && fallbackPostProcessingEnabled);
     setRagRerankerEnabled(ragSearch.rerankerEnabled === true);
@@ -62,6 +64,7 @@ export function ProjectSettingsSlide() {
     project.defaultModel,
     apiSettings.provider,
     apiSettings.apiKey,
+    apiSettings.baseUrl,
     ragSearch.postProcessingEnabled,
     ragSearch.similarityThresholdEnabled,
     ragSearch.heuristicEnabled,
@@ -84,6 +87,7 @@ export function ProjectSettingsSlide() {
       defaultModel: model,
       apiProvider: provider,
       apiKey,
+      apiBaseUrl,
       ragPostProcessingEnabled: ragSimilarityThresholdEnabled || ragHeuristicEnabled || ragRerankerEnabled,
       ragSimilarityThresholdEnabled,
       ragHeuristicEnabled,
@@ -134,9 +138,24 @@ export function ProjectSettingsSlide() {
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="sk-..."
+              placeholder={provider === "lmstudio" ? "Необязательно" : "sk-..."}
               style={{ width: "100%", boxSizing: "border-box" }}
             />
+          </div>
+          <div>
+            <div className="section-title" style={{ marginBottom: 4 }}>API Base URL</div>
+            <input
+              className="field"
+              value={apiBaseUrl}
+              onChange={(e) => setApiBaseUrl(e.target.value)}
+              placeholder={provider === "lmstudio" ? "http://host.docker.internal:1234/v1" : "https://api.openai.com/v1"}
+              style={{ width: "100%", boxSizing: "border-box" }}
+            />
+            {provider === "lmstudio" && (
+              <div className="hint" style={{ marginTop: 5 }}>
+                Для worker в Docker используйте host.docker.internal. API key можно оставить пустым.
+              </div>
+            )}
           </div>
         </div>
       </div>

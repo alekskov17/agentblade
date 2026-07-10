@@ -19,6 +19,11 @@ export class UpdateProjectSettingsDto {
 
   @IsOptional()
   @IsString()
+  @Length(0, 500)
+  apiBaseUrl?: string;
+
+  @IsOptional()
+  @IsString()
   @Length(0, 120)
   userProfileId?: string;
 

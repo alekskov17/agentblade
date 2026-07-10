@@ -96,9 +96,9 @@ function shouldForceRagFirst(taskText, tools) {
 
 const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
 
-async function callOpenAI(apiKey, { model, instructions, messages, maxOutputTokens, _logCtx }) {
+async function callOpenAI(apiKey, { model, baseUrl, instructions, messages, maxOutputTokens, _logCtx }) {
   const t0 = Date.now();
-  const response = await fetch(`${OPENAI_BASE_URL}/responses`, {
+  const response = await fetch(`${String(baseUrl || OPENAI_BASE_URL).replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
@@ -187,6 +187,7 @@ function parseTaskComplete(text) {
 
 async function buildReasoning(apiKey, {
   model,
+  baseUrl,
   instructions,
   taskText,
   toolCatalogText,
@@ -223,6 +224,7 @@ async function buildReasoning(apiKey, {
 
   const text = await callOpenAI(apiKey, {
     model,
+    baseUrl,
     instructions,
     messages: [userMsg(reasoningPrompt)],
     maxOutputTokens: Math.min(maxOutputTokens, 1024),
@@ -260,6 +262,7 @@ function shouldExit({ toolCallLog, noToolCallStreak, maxIterations, iterationsUs
 async function runAgentLoop({
   model,
   apiKey,
+  baseUrl,
   instructions,
   inputMessages,
   project,
@@ -292,7 +295,7 @@ async function runAgentLoop({
   // ── Turn 1: Reasoning ────────────────────────────────────────────────────
   emit("⚙ Планирую шаги выполнения...");
   const reasoningText = await buildReasoning(apiKey, {
-    model, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx, forceRagFirst,
+    model, baseUrl, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx, forceRagFirst,
   });
 
   // Build the conversation — accumulates across all turns
@@ -343,7 +346,7 @@ async function runAgentLoop({
   for (let i = 0; i < maxIterations; i++) {
     iterationsUsed++;
 
-    const text = await callOpenAI(apiKey, { model, instructions, messages, maxOutputTokens, _logCtx: _logCtx ? { ..._logCtx, step: `agent_loop_execute_${i + 1}` } : undefined });
+    const text = await callOpenAI(apiKey, { model, baseUrl, instructions, messages, maxOutputTokens, _logCtx: _logCtx ? { ..._logCtx, step: `agent_loop_execute_${i + 1}` } : undefined });
 
     // Add assistant turn to history
     messages.push(assistantMsg(text));

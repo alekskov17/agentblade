@@ -1,5 +1,6 @@
 import { useProjects } from "@/hooks/useProjects";
 import { useAppStore } from "@/store";
+import { Plus } from "lucide-react";
 
 export function Topbar() {
   const { data: projects = [], isLoading } = useProjects();
@@ -31,6 +32,16 @@ export function Topbar() {
                 {p.name}
               </button>
             ))}
+            <button
+              type="button"
+              className="tab project-add-tab"
+              onClick={() => openSlidePanel("create-project")}
+              title="Добавить проект"
+              aria-label="Добавить проект"
+            >
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Добавить проект</span>
+            </button>
           </div>
         )}
       </nav>

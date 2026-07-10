@@ -10,6 +10,10 @@ const { runProjectAgent } = require("./agents-sdk-runtime");
 const { resolveLaneDispatch } = require("./lane-dispatcher");
 const { runLlmRouter } = require("./workflow-router");
 const {
+  isOpenAICompatibleProvider,
+  resolveProjectLlmSettings,
+} = require("./llm-provider");
+const {
   buildWorkflowContextBlocks,
   findNodeByStage,
   resolveExecutionPlan,
@@ -212,15 +216,17 @@ function formatPortainerApprovalPlan(state = {}) {
 }
 
 async function classifyDeployApprovalWithModel(project, run, text, context = {}) {
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai" || !apiKey) {
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider) || !apiKey) {
     return "UNCLEAR";
   }
 
   try {
     const output = await requestOpenAIResponse({
       model: run.model || project.defaultModel || "gpt-4.1-mini",
+      provider,
       apiKey,
+      baseUrl,
       instructions: [
         "Classify the user's latest message for a deployment approval gate.",
         "Return exactly one word:",
@@ -314,8 +320,8 @@ function parsePollToolResult(resultSummary) {
 // ── LLM judge for wait_condition ─────────────────────────────────────────────
 // Returns { verdict: "READY" | "NOT_READY" | "FAILED", reason: string }
 async function askLlmPollJudge({ project, pollResultText, stateJson, checkPrompt, model }) {
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai") {
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider)) {
     throw new Error(`askLlmPollJudge: unsupported provider "${provider}"`);
   }
 
@@ -342,7 +348,9 @@ async function askLlmPollJudge({ project, pollResultText, stateJson, checkPrompt
 
   const output = await requestOpenAIResponse({
     model: model || "gpt-4.1-mini",
+    provider,
     apiKey,
+    baseUrl,
     instructions,
     input,
     maxOutputTokens: 128,
@@ -1435,12 +1443,7 @@ async function executeWorkflowValidationRoute(runtime, params) {
 }
 
 function extractApiSettings(project) {
-  const preferences = project?.projectMemory?.preferencesJson || {};
-  const apiSettings = preferences.apiSettings || {};
-  return {
-    provider: apiSettings.provider || "openai",
-    apiKey: apiSettings.apiKey || ""
-  };
+  return resolveProjectLlmSettings(project);
 }
 
 function normalizeRuleLines(value) {
@@ -2054,7 +2057,7 @@ function buildMcpAuditBlock(toolCall, toolOutcome) {
   return lines.join("\n");
 }
 
-async function maybeExecuteMcpTool(run, messages, project, apiKey) {
+async function maybeExecuteMcpTool(run, messages, project, provider, apiKey, baseUrl) {
   const allServers = getAllMcpServers(project);
   if (!allServers.length) {
     return null;
@@ -2079,7 +2082,9 @@ async function maybeExecuteMcpTool(run, messages, project, apiKey) {
   reportActivity(run.id, "⚙ Выбираю инструмент MCP...");
   const plannerReply = await requestOpenAIResponse({
     model: run.model || project.defaultModel || "gpt-4.1-mini",
+    provider,
     apiKey,
+    baseUrl,
     instructions: buildMcpToolPlannerInstructions(run, project, toolCatalog, messages),
     input: buildInputMessages(messages),
     maxOutputTokens: 500,
@@ -2651,8 +2656,8 @@ async function generateModelDecompositionPlan(run, project, laneDispatch, messag
   const fallbackPlan = laneDispatch?.decompositionPlan && typeof laneDispatch.decompositionPlan === "object"
     ? laneDispatch.decompositionPlan
     : { strategy: "decompose", reason: "Heuristic fallback plan.", tasks: [] };
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai" || !apiKey) {
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider) || !apiKey) {
     return {
       ok: false,
       plan: {
@@ -2660,7 +2665,7 @@ async function generateModelDecompositionPlan(run, project, laneDispatch, messag
         plannerSource: "heuristic",
       },
       plannerSource: "heuristic",
-      reason: "OpenAI planner is unavailable for this project.",
+      reason: "OpenAI-compatible planner is unavailable for this project.",
     };
   }
 
@@ -2693,7 +2698,9 @@ async function generateModelDecompositionPlan(run, project, laneDispatch, messag
   try {
     const raw = await requestOpenAIResponse({
       model: run.model || project.defaultModel || "gpt-4.1-mini",
+      provider,
       apiKey,
+      baseUrl,
       instructions,
       input: [{
         role: "user",
@@ -3140,9 +3147,13 @@ function buildInputMessages(messages) {
     }));
 }
 
-async function requestOpenAIResponse({ model, apiKey, instructions, input, maxOutputTokens, _logCtx }) {
+async function requestOpenAIResponse({ model, provider = "openai", apiKey, baseUrl, instructions, input, maxOutputTokens, _logCtx }) {
   const t0 = Date.now();
-  const response = await fetch(`${openaiBaseUrl}/responses`, {
+  const requestedMaxOutputTokens = Number(maxOutputTokens) || 0;
+  const effectiveMaxOutputTokens = provider === "lmstudio"
+    ? Math.max(requestedMaxOutputTokens || 512, 512)
+    : requestedMaxOutputTokens || undefined;
+  const response = await fetch(`${String(baseUrl || openaiBaseUrl).replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -3152,7 +3163,7 @@ async function requestOpenAIResponse({ model, apiKey, instructions, input, maxOu
       model,
       instructions,
       input,
-      max_output_tokens: maxOutputTokens || undefined
+      max_output_tokens: effectiveMaxOutputTokens,
     })
   });
 
@@ -3191,7 +3202,7 @@ async function requestOpenAIResponse({ model, apiKey, instructions, input, maxOu
 
 async function generateAssistantReply(run, messages, project, options = {}) {
   const resolvedProject = project || await apiGet(`/projects/${run.projectId}`);
-  const { provider, apiKey } = extractApiSettings(resolvedProject);
+  const { provider, apiKey, baseUrl } = extractApiSettings(resolvedProject);
   const executionPlan = resolveExecutionPlan(run, resolvedProject);
   const preludeRouteOutcome = options.preludeRouteOutcome || null;
   const routedLaneSource = String(
@@ -3207,8 +3218,8 @@ async function generateAssistantReply(run, messages, project, options = {}) {
     workflowState: preludeRouteOutcome?.context || {},
   });
 
-  if (provider !== "openai") {
-    throw new Error(`Unsupported API provider: ${provider}. Only openai is implemented right now.`);
+  if (!isOpenAICompatibleProvider(provider)) {
+    throw new Error(`Unsupported API provider: ${provider}. Use openai or lmstudio.`);
   }
 
   if (!apiKey) {
@@ -3245,7 +3256,7 @@ async function generateAssistantReply(run, messages, project, options = {}) {
   }
 
   reportActivity(run.id, "⚙ Думаю...");
-  const mcpExecution = await maybeExecuteMcpTool(run, messages, resolvedProject, apiKey);
+  const mcpExecution = await maybeExecuteMcpTool(run, messages, resolvedProject, provider, apiKey, baseUrl);
   const directToolReply = buildDirectToolSuccessReply(run, mcpExecution);
   if (directToolReply) {
     return {
@@ -3292,7 +3303,9 @@ async function generateAssistantReply(run, messages, project, options = {}) {
   reportActivity(run.id, "⚙ Формирую ответ...");
   const rawReply = await requestOpenAIResponse({
     model: run.model || resolvedProject.defaultModel || "gpt-4.1-mini",
+    provider,
     apiKey,
+    baseUrl,
     instructions,
     input,
     maxOutputTokens: run.maxTokens || resolvedProject.defaultMaxTokens || undefined,
@@ -3310,9 +3323,9 @@ async function generateAssistantReply(run, messages, project, options = {}) {
 }
 
 async function executeWorkflowSubagent(project, params = {}) {
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai") {
-    throw new Error(`Unsupported API provider for subagent: ${provider}. Only openai is implemented right now.`);
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider)) {
+    throw new Error(`Unsupported API provider for subagent: ${provider}. Use openai or lmstudio.`);
   }
   if (!apiKey) {
     throw new Error("Project API key is not configured.");
@@ -3362,7 +3375,9 @@ async function executeWorkflowSubagent(project, params = {}) {
 
   const outputText = await requestOpenAIResponse({
     model: params.model || project.defaultModel || "gpt-4.1-mini",
+    provider,
     apiKey,
+    baseUrl,
     instructions,
     input,
     maxOutputTokens: params.maxOutputTokens || 800,
@@ -3452,9 +3467,9 @@ async function executeWorkflowAgentLoop(project, params = {}) {
     return buildSdkExecutionResult(laneDispatch, sdkResult);
   }
 
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai") {
-    throw new Error(`Unsupported API provider for agent loop: ${provider}. Only openai is implemented.`);
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider)) {
+    throw new Error(`Unsupported API provider for agent loop: ${provider}. Use openai or lmstudio.`);
   }
   if (!apiKey) {
     throw new Error("Project API key is not configured.");
@@ -3522,6 +3537,7 @@ async function executeWorkflowAgentLoop(project, params = {}) {
   const result = await runAgentLoop({
     model: params.model || project.defaultModel || "gpt-4.1-mini",
     apiKey,
+    baseUrl,
     instructions,
     inputMessages,
     project,
@@ -3546,9 +3562,9 @@ async function executeWorkflowAgentLoop(project, params = {}) {
 }
 
 async function executeWorkflowRouter(project, params = {}) {
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai") {
-    throw new Error(`Unsupported API provider for llm_router: ${provider}. Only openai is implemented.`);
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider)) {
+    throw new Error(`Unsupported API provider for llm_router: ${provider}. Use openai or lmstudio.`);
   }
   if (!apiKey) {
     throw new Error("Project API key is not configured.");
@@ -3588,7 +3604,9 @@ async function executeWorkflowRouter(project, params = {}) {
 
   return await runLlmRouter({
     model: project.defaultModel || "gpt-4.1-mini",
+    provider,
     apiKey,
+    baseUrl,
     prompt: params.prompt || "",
     routes: params.routes || [],
     inputMessages,
@@ -3741,10 +3759,10 @@ function shouldRunValidation(taskState, reply) {
 }
 
 async function validateAssistantResult(run, project, messages, assistantReply) {
-  const { provider, apiKey } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
 
-  if (provider !== "openai") {
-    throw new Error(`Unsupported API provider: ${provider}. Only openai is implemented right now.`);
+  if (!isOpenAICompatibleProvider(provider)) {
+    throw new Error(`Unsupported API provider: ${provider}. Use openai or lmstudio.`);
   }
 
   if (!apiKey) {
@@ -3771,7 +3789,9 @@ async function validateAssistantResult(run, project, messages, assistantReply) {
 
   const rawValidationReply = await requestOpenAIResponse({
     model: run.model || project.defaultModel || "gpt-4.1-mini",
+    provider,
     apiKey,
+    baseUrl,
     instructions,
     input: validationInput,
     maxOutputTokens: Math.min(run.maxTokens || project.defaultMaxTokens || 1200, 1600),

@@ -9,11 +9,16 @@ const {
   setDefaultOpenAIKey,
   setTracingExportApiKey,
 } = require("@openai/agents");
+const OpenAI = require("openai");
 
 const {
   getAllMcpServers,
   listToolsForProject,
 } = require("./mcp-runtime");
+const {
+  isOpenAICompatibleProvider,
+  resolveProjectLlmSettings,
+} = require("./llm-provider");
 
 const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
 
@@ -242,12 +247,7 @@ function getProjectRagSettings(project) {
 }
 
 function extractApiSettings(project) {
-  const preferences = project?.projectMemory?.preferencesJson || {};
-  const apiSettings = preferences.apiSettings || {};
-  return {
-    provider: cleanSingleLine(apiSettings.provider || "openai", 40).toLowerCase(),
-    apiKey: String(apiSettings.apiKey || "").trim(),
-  };
+  return resolveProjectLlmSettings(project);
 }
 
 function buildNotReadyResult(params = {}) {
@@ -689,12 +689,12 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
     messages,
   });
 
-  const { provider, apiKey } = extractApiSettings(project);
-  if (provider !== "openai") {
+  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  if (!isOpenAICompatibleProvider(provider)) {
     return buildNotReadyResult({
       lane: preparation.lane,
       usedSources: inferDefaultSourceForLane(preparation.lane),
-      blockedReason: `Agents SDK runtime currently supports only openai provider, got ${provider || "unknown"}.`,
+      blockedReason: `Agents SDK runtime supports openai-compatible providers, got ${provider || "unknown"}.`,
       rawSdkResult: {
         phase: 2,
         runtime: "agents-sdk",
@@ -732,21 +732,25 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
 
   let providerClient = null;
   try {
-    process.env.OPENAI_API_KEY = apiKey;
-    setDefaultOpenAIKey(apiKey);
-    setTracingExportApiKey(apiKey);
+    if (provider === "openai") {
+      process.env.OPENAI_API_KEY = apiKey;
+      setDefaultOpenAIKey(apiKey);
+      setTracingExportApiKey(apiKey);
+    }
 
     providerClient = new OpenAIProvider({
-      apiKey,
-      baseURL: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+      openAIClient: new OpenAI({ apiKey, baseURL: baseUrl }),
       useResponses: true,
       strictFeatureValidation: true,
     });
+    // Resolve the concrete model through this provider. Passing only a model
+    // name lets the SDK fall back to its global OpenAI provider in some paths.
+    const sdkModel = await providerClient.getModel(modelName);
 
     const agent = new Agent({
       name: `Project ${preparation.lane || "general"} agent`,
       instructions: buildLaneInstructions(preparation),
-      model: modelName,
+      model: sdkModel,
       mcpServers: mcpManager.active,
       mcpConfig: {
         includeServerInToolNames: true,
@@ -757,6 +761,7 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
     const executeRun = async (inputText) => run(agent, inputText, {
       modelProvider: providerClient,
       maxTurns: 12,
+      tracingDisabled: provider === "lmstudio",
       workflowName: `lane:${preparation.lane || "general"}`,
       traceMetadata: {
         projectId: String(project?.id || ""),
