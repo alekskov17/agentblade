@@ -1,0 +1,65 @@
+stages:
+  - verify
+  - build
+  - deploy
+
+variables:
+  REGISTRY_HOST: registry.agentblade.ru
+  IMAGE_REPOSITORY: registry.agentblade.ru/agentblade
+  DOCKER_BUILDKIT: "1"
+  GIT_DEPTH: "20"
+
+verify:
+  stage: verify
+  image: node:20-bullseye-slim
+  tags:
+    - agentblade-prod
+  script:
+    - npm ci --prefix api
+    - npm run build --prefix api
+    - npm ci --prefix web
+    - npm run build --prefix web
+    - node --check worker/worker.js
+    - node --check worker/mcp-runtime.js
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+build-production-image:
+  stage: build
+  image: docker:27-cli
+  tags:
+    - agentblade-prod
+  needs:
+    - verify
+  before_script:
+    - echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" --username "$REGISTRY_USER" --password-stdin
+  script:
+    - docker build --pull --file Dockerfile.production --tag "$IMAGE_REPOSITORY:$CI_COMMIT_SHA" --tag "$IMAGE_REPOSITORY:production" .
+    - docker push "$IMAGE_REPOSITORY:$CI_COMMIT_SHA"
+    - docker push "$IMAGE_REPOSITORY:production"
+  after_script:
+    - docker logout "$REGISTRY_HOST" || true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+deploy-production:
+  stage: deploy
+  image: docker:27-cli
+  tags:
+    - agentblade-prod
+  needs:
+    - build-production-image
+  resource_group: agentblade-production
+  environment:
+    name: production
+    url: https://agent.agentblade.ru
+    deployment_tier: production
+  before_script:
+    - apk add --no-cache curl
+    - echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" --username "$REGISTRY_USER" --password-stdin
+  script:
+    - IMAGE="$IMAGE_REPOSITORY:$CI_COMMIT_SHA" sh scripts/deploy-production.sh
+  after_script:
+    - docker logout "$REGISTRY_HOST" || true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

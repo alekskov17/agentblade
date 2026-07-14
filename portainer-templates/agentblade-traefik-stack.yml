@@ -1,6 +1,6 @@
 # AgentBlade production template
 # Domain: https://agent.agentblade.ru
-# Image: registry.agentblade.ru/agentblade:local_llm
+# Image: registry.agentblade.ru/agentblade:production
 # For Docker Swarm with the Traefik Swarm provider.
 # Persistent data is stored in Docker named volumes; host directories are not required.
 x-placement: &placement
@@ -15,7 +15,7 @@ x-placement: &placement
 
 services:
   web:
-    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-production}
     command: ["web"]
     environment:
       PORT: "3000"
@@ -36,7 +36,7 @@ services:
         - traefik.http.services.agentblade-web.loadbalancer.server.port=3000
 
   api:
-    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-production}
     command: ["api"]
     environment:
       NODE_ENV: production
@@ -81,7 +81,7 @@ services:
         - traefik.http.services.agentblade-api.loadbalancer.server.port=4000
 
   worker:
-    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-production}
     command: ["worker"]
     environment:
       NODE_ENV: production
@@ -117,7 +117,7 @@ services:
       <<: *placement
 
   sandbox-runner:
-    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-production}
     command: ["sandbox"]
     environment:
       PORT: "4010"
@@ -130,7 +130,7 @@ services:
       <<: *placement
 
   browser-mcp:
-    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-production}
     command: ["browser-mcp"]
     environment:
       PORT: "4020"
