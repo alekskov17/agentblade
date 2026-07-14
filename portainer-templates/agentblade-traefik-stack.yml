@@ -1,0 +1,183 @@
+# AgentBlade production template
+# Domain: https://agent.agentblade.ru
+# Image: registry.agentblade.ru/agentblade:local_llm
+# For Docker Swarm with the Traefik Swarm provider.
+# Persistent data is stored in Docker named volumes; host directories are not required.
+x-placement: &placement
+  replicas: 1
+  placement:
+    constraints:
+      - node.hostname == ${NODE_HOSTNAME:-abserver}
+  restart_policy:
+    condition: on-failure
+    delay: 5s
+    max_attempts: 5
+
+services:
+  web:
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    command: ["web"]
+    environment:
+      PORT: "3000"
+      API_BASE_URL: https://agent.agentblade.ru/api
+    networks:
+      - internal
+      - traefik-public
+    deploy:
+      <<: *placement
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=${TRAEFIK_NETWORK:-traefik-public}
+        - traefik.http.routers.agentblade-web.rule=Host(`agent.agentblade.ru`)
+        - traefik.http.routers.agentblade-web.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+        - traefik.http.routers.agentblade-web.tls=true
+        - traefik.http.routers.agentblade-web.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+        - traefik.http.routers.agentblade-web.priority=10
+        - traefik.http.services.agentblade-web.loadbalancer.server.port=3000
+
+  api:
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    command: ["api"]
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      API_BODY_LIMIT: ${API_BODY_LIMIT:-25mb}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-agent_platform}
+      REDIS_URL: redis://redis:6379
+      SANDBOX_BASE_URL: http://sandbox-runner:4010
+      WORKSPACE_ROOT: /workspaces
+      API_BASE_URL: http://api:4000/api
+      MANAGED_MCP_BASE_URL: http://api:4000/api
+      BROWSER_MCP_URL: http://browser-mcp:4020
+      RUN_QUEUE_NAME: agent:runs:queue
+      RAG_QUEUE_NAME: agent:rag:queue
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@agentblade.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrator}
+      RAG_EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://192.168.1.62:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-768}
+    volumes:
+      - workspaces:/workspaces
+    networks:
+      - internal
+      - traefik-public
+    deploy:
+      <<: *placement
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=${TRAEFIK_NETWORK:-traefik-public}
+        - traefik.http.routers.agentblade-api.rule=Host(`agent.agentblade.ru`) && PathPrefix(`/api`)
+        - traefik.http.routers.agentblade-api.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+        - traefik.http.routers.agentblade-api.tls=true
+        - traefik.http.routers.agentblade-api.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+        - traefik.http.routers.agentblade-api.priority=100
+        - traefik.http.services.agentblade-api.loadbalancer.server.port=4000
+
+  worker:
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    command: ["worker"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-agent_platform}
+      REDIS_URL: redis://redis:6379
+      API_BASE_URL: http://api:4000/api
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+      SANDBOX_BASE_URL: http://sandbox-runner:4010
+      BROWSER_MCP_URL: http://browser-mcp:4020
+      WORKSPACE_ROOT: /workspaces
+      RUN_QUEUE_NAME: agent:runs:queue
+      RAG_QUEUE_NAME: agent:rag:queue
+      TASK_WORKFLOW_ENGINE_ENABLED: "true"
+      AGENT_EXECUTION_BACKEND: ${AGENT_EXECUTION_BACKEND:-legacy}
+      USE_SDK_FOR_PROJECT_KNOWLEDGE: ${USE_SDK_FOR_PROJECT_KNOWLEDGE:-false}
+      USE_SDK_FOR_EXTERNAL_RESEARCH: ${USE_SDK_FOR_EXTERNAL_RESEARCH:-false}
+      USE_SDK_FOR_FILE_ACTION: ${USE_SDK_FOR_FILE_ACTION:-false}
+      USE_SDK_FOR_GENERAL: ${USE_SDK_FOR_GENERAL:-false}
+      LM_STUDIO_BASE_URL: ${LM_STUDIO_BASE_URL:-http://192.168.1.10:1234/v1}
+      OLLAMA_LLM_BASE_URL: ${OLLAMA_LLM_BASE_URL:-http://192.168.1.62:11434/v1}
+      RAG_EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://192.168.1.62:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-768}
+    volumes:
+      - workspaces:/workspaces
+    networks:
+      - internal
+    deploy:
+      <<: *placement
+
+  sandbox-runner:
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    command: ["sandbox"]
+    environment:
+      PORT: "4010"
+      WORKSPACE_ROOT: /workspaces
+    volumes:
+      - workspaces:/workspaces
+    networks:
+      - internal
+    deploy:
+      <<: *placement
+
+  browser-mcp:
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    command: ["browser-mcp"]
+    environment:
+      PORT: "4020"
+      CHROMIUM_PATH: /usr/bin/chromium
+      BROWSER_TIMEOUT: "30000"
+    networks:
+      - internal
+    deploy:
+      <<: *placement
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agent_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-agent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agent} -d ${POSTGRES_DB:-agent_platform}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      <<: *placement
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal
+    deploy:
+      <<: *placement
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik-public:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik-public}
+
+volumes:
+  postgres-data:
+  redis-data:
+  workspaces:

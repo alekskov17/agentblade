@@ -6,6 +6,8 @@
 
 const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
 const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
+const { internalApiHeaders } = require("./internal-api");
+const { requestOllamaChat } = require("./ollama-client");
 
 /**
  * @param {object} opts
@@ -16,7 +18,7 @@ const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
  * @param {Array}  opts.inputMessages  - Conversation history (OpenAI input format)
  * @returns {{ chosenEdgeKey: string, reasoning: string }}
  */
-async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, prompt, routes, inputMessages, _logCtx }) {
+async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, generation = {}, prompt, routes, inputMessages, _logCtx }) {
   if (!routes || !routes.length) {
     throw new Error("llm_router: at least one route must be defined");
   }
@@ -42,8 +44,27 @@ async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, promp
   ].filter((l) => l !== undefined).join("\n");
 
   const t0 = Date.now();
-  const maxOutputTokens = provider === "lmstudio" ? 512 : 256;
-  const response = await fetch(`${String(baseUrl || OPENAI_BASE_URL).replace(/\/$/, "")}/responses`, {
+  const maxOutputTokens = provider === "lmstudio" || provider === "ollama" ? 512 : 256;
+  let payload;
+  let rawText;
+  let inputTokens;
+  let outputTokens;
+  if (provider === "ollama") {
+    const result = await requestOllamaChat({
+      baseUrl,
+      model,
+      instructions,
+      input: inputMessages,
+      maxOutputTokens,
+      generation,
+      format: "json",
+    });
+    payload = result.payload;
+    rawText = result.text;
+    inputTokens = result.usage.inputTokens;
+    outputTokens = result.usage.outputTokens;
+  } else {
+    const response = await fetch(`${String(baseUrl || OPENAI_BASE_URL).replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -54,25 +75,30 @@ async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, promp
       instructions,
       input: inputMessages,
       max_output_tokens: maxOutputTokens,
+      ...(Number.isFinite(Number(generation.temperature)) ? { temperature: Number(generation.temperature) } : {}),
+      ...(Number.isFinite(Number(generation.topP)) ? { top_p: Number(generation.topP) } : {}),
     }),
-  });
+    });
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(`Router API error ${response.status}: ${errText.slice(0, 300)}`);
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      throw new Error(`Router API error ${response.status}: ${errText.slice(0, 300)}`);
+    }
+
+    payload = await response.json();
+    rawText = (
+      payload.output_text
+      || payload.output
+        ?.flatMap((item) => item.content || [])
+        ?.filter((p) => p.type === "output_text")
+        ?.map((p) => p.text)
+        ?.join("")
+      || ""
+    ).trim();
+    inputTokens = payload.usage?.input_tokens;
+    outputTokens = payload.usage?.output_tokens;
   }
-
   const t1 = Date.now();
-  const payload = await response.json();
-  const rawText = (
-    payload.output_text
-    || payload.output
-      ?.flatMap((item) => item.content || [])
-      ?.filter((p) => p.type === "output_text")
-      ?.map((p) => p.text)
-      ?.join("")
-    || ""
-  ).trim();
 
   // Parse JSON — try strict first, then extract from text
   let parsed;
@@ -92,7 +118,7 @@ async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, promp
   if (_logCtx) {
     fetch(`${API_BASE_URL}/prompt-logs`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalApiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         projectId: _logCtx.projectId || "",
         runId: _logCtx.runId || undefined,
@@ -103,8 +129,8 @@ async function runLlmRouter({ model, provider = "openai", apiKey, baseUrl, promp
         systemPrompt: instructions,
         messagesJson: Array.isArray(inputMessages) ? inputMessages : [],
         response: rawText || undefined,
-        inputTokens: payload.usage?.input_tokens,
-        outputTokens: payload.usage?.output_tokens,
+        inputTokens,
+        outputTokens,
         durationMs: t1 - t0,
       }),
     }).catch(() => {});

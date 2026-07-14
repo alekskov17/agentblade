@@ -1,6 +1,8 @@
 import { Controller, Delete, Get, Post, Req, Res } from '@nestjs/common';
+import { Public } from '../auth/public.decorator';
 import { SummaryMcpService } from './summary-mcp.service';
 
+@Public()
 @Controller('mcp/system/summary')
 export class SummaryMcpController {
   constructor(private readonly mcpService: SummaryMcpService) {}

@@ -10,6 +10,7 @@ const {
   setTracingExportApiKey,
 } = require("@openai/agents");
 const OpenAI = require("openai");
+const { internalApiHeaders } = require("./internal-api");
 
 const {
   getAllMcpServers,
@@ -192,7 +193,7 @@ function logPrompt(ctx, payload) {
 
   fetch(`${API_BASE_URL}/prompt-logs`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalApiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       projectId: ctx.projectId,
       runId: ctx.runId || undefined,
@@ -689,7 +690,7 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
     messages,
   });
 
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider)) {
     return buildNotReadyResult({
       lane: preparation.lane,
@@ -751,6 +752,11 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
       name: `Project ${preparation.lane || "general"} agent`,
       instructions: buildLaneInstructions(preparation),
       model: sdkModel,
+      modelSettings: {
+        temperature: generation.temperature,
+        topP: generation.topP,
+        maxTokens: workerRun?.maxTokens || generation.maxTokens,
+      },
       mcpServers: mcpManager.active,
       mcpConfig: {
         includeServerInToolNames: true,
@@ -761,7 +767,7 @@ async function runProjectAgent({ run: workerRun, project, lane, messages }) {
     const executeRun = async (inputText) => run(agent, inputText, {
       modelProvider: providerClient,
       maxTurns: 12,
-      tracingDisabled: provider === "lmstudio",
+      tracingDisabled: provider !== "openai",
       workflowName: `lane:${preparation.lane || "general"}`,
       traceMetadata: {
         projectId: String(project?.id || ""),

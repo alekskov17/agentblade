@@ -71,6 +71,11 @@ services:
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/workspaces}
       RUN_QUEUE_NAME: agent:runs:queue
       RAG_QUEUE_NAME: agent:rag:queue
+      JWT_SECRET: ${JWT_SECRET:-agentblade-local-jwt-secret-change-in-production}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-agentblade-local-internal-token}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@agentblade.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin12345!}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrator}
       RAG_EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-ollama}
       OLLAMA_BASE_URL: http://ollama:${OLLAMA_PORT:-11434}
       OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
@@ -104,10 +109,12 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-agent_platform}
       SANDBOX_BASE_URL: http://sandbox-runner:${SANDBOX_PORT:-4010}
       API_BASE_URL: http://api:4000/api
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-agentblade-local-internal-token}
       RAG_EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-ollama}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       LM_STUDIO_BASE_URL: ${LM_STUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
+      OLLAMA_LLM_BASE_URL: ${OLLAMA_LLM_BASE_URL:-http://192.168.1.62:11434/v1}
       OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
       OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-768}
       RUN_QUEUE_NAME: agent:runs:queue

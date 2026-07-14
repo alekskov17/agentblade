@@ -1,6 +1,8 @@
 import { Controller, Delete, Get, Post, Req, Res } from '@nestjs/common';
+import { Public } from '../auth/public.decorator';
 import { ScheduledJobsMcpService } from './scheduled-jobs-mcp.service';
 
+@Public()
 @Controller('mcp/system/scheduled-jobs')
 export class ScheduledJobsMcpController {
   constructor(private readonly mcpService: ScheduledJobsMcpService) {}

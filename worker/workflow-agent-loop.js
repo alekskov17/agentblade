@@ -95,9 +95,35 @@ function shouldForceRagFirst(taskText, tools) {
 // ---------------------------------------------------------------------------
 
 const API_BASE_URL = process.env.API_BASE_URL || "http://api:4000/api";
+const { internalApiHeaders } = require("./internal-api");
+const { requestOllamaChat } = require("./ollama-client");
 
-async function callOpenAI(apiKey, { model, baseUrl, instructions, messages, maxOutputTokens, _logCtx }) {
+async function callOpenAI(apiKey, { model, provider = "openai", baseUrl, instructions, messages, maxOutputTokens, generation = {}, _logCtx }) {
   const t0 = Date.now();
+  if (provider === "ollama") {
+    const result = await requestOllamaChat({ baseUrl, model, instructions, input: messages, maxOutputTokens, generation });
+    if (_logCtx) {
+      fetch(`${API_BASE_URL}/prompt-logs`, {
+        method: "POST",
+        headers: internalApiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          projectId: _logCtx.projectId || "",
+          runId: _logCtx.runId || undefined,
+          branchId: _logCtx.branchId || undefined,
+          chatId: _logCtx.chatId || undefined,
+          step: _logCtx.step || "agent_loop",
+          model,
+          systemPrompt: instructions || undefined,
+          messagesJson: Array.isArray(messages) ? messages : [],
+          response: result.text,
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+          durationMs: Date.now() - t0,
+        }),
+      }).catch(() => {});
+    }
+    return result.text;
+  }
   const response = await fetch(`${String(baseUrl || OPENAI_BASE_URL).replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -106,6 +132,8 @@ async function callOpenAI(apiKey, { model, baseUrl, instructions, messages, maxO
       instructions,
       input: messages,
       max_output_tokens: maxOutputTokens,
+      ...(Number.isFinite(Number(generation.temperature)) ? { temperature: Number(generation.temperature) } : {}),
+      ...(Number.isFinite(Number(generation.topP)) ? { top_p: Number(generation.topP) } : {}),
     }),
   });
   if (!response.ok) {
@@ -125,7 +153,7 @@ async function callOpenAI(apiKey, { model, baseUrl, instructions, messages, maxO
   if (_logCtx) {
     fetch(`${API_BASE_URL}/prompt-logs`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalApiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         projectId: _logCtx.projectId || "",
         runId: _logCtx.runId || undefined,
@@ -187,7 +215,9 @@ function parseTaskComplete(text) {
 
 async function buildReasoning(apiKey, {
   model,
+  provider,
   baseUrl,
+  generation,
   instructions,
   taskText,
   toolCatalogText,
@@ -224,7 +254,9 @@ async function buildReasoning(apiKey, {
 
   const text = await callOpenAI(apiKey, {
     model,
+    provider,
     baseUrl,
+    generation,
     instructions,
     messages: [userMsg(reasoningPrompt)],
     maxOutputTokens: Math.min(maxOutputTokens, 1024),
@@ -261,8 +293,10 @@ function shouldExit({ toolCallLog, noToolCallStreak, maxIterations, iterationsUs
 
 async function runAgentLoop({
   model,
+  provider = "openai",
   apiKey,
   baseUrl,
+  generation = {},
   instructions,
   inputMessages,
   project,
@@ -295,7 +329,7 @@ async function runAgentLoop({
   // ── Turn 1: Reasoning ────────────────────────────────────────────────────
   emit("⚙ Планирую шаги выполнения...");
   const reasoningText = await buildReasoning(apiKey, {
-    model, baseUrl, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx, forceRagFirst,
+    model, provider, baseUrl, generation, instructions, taskText, toolCatalogText, maxOutputTokens, _logCtx, forceRagFirst,
   });
 
   // Build the conversation — accumulates across all turns
@@ -346,7 +380,7 @@ async function runAgentLoop({
   for (let i = 0; i < maxIterations; i++) {
     iterationsUsed++;
 
-    const text = await callOpenAI(apiKey, { model, baseUrl, instructions, messages, maxOutputTokens, _logCtx: _logCtx ? { ..._logCtx, step: `agent_loop_execute_${i + 1}` } : undefined });
+    const text = await callOpenAI(apiKey, { model, provider, baseUrl, generation, instructions, messages, maxOutputTokens, _logCtx: _logCtx ? { ..._logCtx, step: `agent_loop_execute_${i + 1}` } : undefined });
 
     // Add assistant turn to history
     messages.push(assistantMsg(text));

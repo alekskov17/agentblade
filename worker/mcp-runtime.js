@@ -125,10 +125,14 @@ function resolveFilesystemServerPath(server, project) {
   // Resolve relative command to absolute so it works when cwd is changed to workspacePath.
   // mcp-server-filesystem resolves relative file paths via process.cwd(), so cwd must equal
   // the allowed directory — otherwise "file.txt" resolves to the worker dir, not the workspace.
-  const workerDir = process.cwd(); // /app inside container
-  const command = server.command && !server.command.startsWith("/")
+  const workerDir = process.cwd();
+  let command = server.command && !server.command.startsWith("/")
     ? path.resolve(workerDir, server.command)
     : server.command;
+  const bundledCommand = path.resolve(workerDir, "node_modules/.bin/mcp-server-filesystem");
+  if ((!command || !fs.existsSync(command)) && fs.existsSync(bundledCommand)) {
+    command = bundledCommand;
+  }
   console.log(`[mcp-runtime] filesystem MCP: cwd=${workspacePath} cmd=${command}`);
   return { ...server, command, args: [workspacePath], cwd: workspacePath };
 }

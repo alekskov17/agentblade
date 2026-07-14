@@ -1,5 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
+import { Public } from '../auth/public.decorator';
 
+@Public()
 @Controller()
 export class HealthController {
   @Get()
@@ -22,9 +24,11 @@ export class HealthController {
     return {
       ok: true,
       service: 'api',
-      databaseUrl: process.env.DATABASE_URL || null,
-      redisUrl: process.env.REDIS_URL || null,
-      sandboxBaseUrl: process.env.SANDBOX_BASE_URL || null,
+      dependencies: {
+        databaseConfigured: Boolean(process.env.DATABASE_URL),
+        redisConfigured: Boolean(process.env.REDIS_URL),
+        sandboxConfigured: Boolean(process.env.SANDBOX_BASE_URL),
+      },
     };
   }
 }

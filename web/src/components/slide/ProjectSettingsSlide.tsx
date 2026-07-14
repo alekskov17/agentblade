@@ -3,8 +3,8 @@ import { useProjects } from "@/hooks/useProjects";
 import { useSaveProjectSettings } from "@/hooks/useProjects";
 import { useAppStore } from "@/store";
 
-const MODELS = ["qwen/qwen3.5-9b", "gpt-5.5", "gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "claude-opus-4-8", "claude-sonnet-4-6"];
-const PROVIDERS = ["openai", "lmstudio", "openrouter", "anthropic", "custom"];
+const MODELS = ["qwen2.5-coder:1.5b", "qwen/qwen3.5-9b", "gpt-5.5", "gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "claude-opus-4-8", "claude-sonnet-4-6"];
+const PROVIDERS = ["openai", "lmstudio", "ollama", "openrouter", "anthropic", "custom"];
 const RERANKER_PROVIDERS = ["openai", "openrouter", "custom"];
 
 export function ProjectSettingsSlide() {
@@ -20,6 +20,15 @@ export function ProjectSettingsSlide() {
   const [provider, setProvider] = useState(String(apiSettings.provider ?? "openai"));
   const [apiKey, setApiKey] = useState(String(apiSettings.apiKey ?? ""));
   const [apiBaseUrl, setApiBaseUrl] = useState(String(apiSettings.baseUrl ?? ""));
+  const [temperature, setTemperature] = useState(String(project?.defaultTemperature ?? 1));
+  const [maxTokens, setMaxTokens] = useState(String(project?.defaultMaxTokens ?? 4000));
+  const [systemPrompt, setSystemPrompt] = useState(String(project?.defaultSystemPrompt ?? ""));
+  const [systemPromptMode, setSystemPromptMode] = useState(String(apiSettings.systemPromptMode ?? "full"));
+  const [contextWindow, setContextWindow] = useState(String(apiSettings.contextWindow ?? 8192));
+  const [topP, setTopP] = useState(String(apiSettings.topP ?? 0.9));
+  const [topK, setTopK] = useState(String(apiSettings.topK ?? 40));
+  const [repeatPenalty, setRepeatPenalty] = useState(String(apiSettings.repeatPenalty ?? 1.1));
+  const [seed, setSeed] = useState(String(apiSettings.seed ?? -1));
   const fallbackPostProcessingEnabled = ragSearch.postProcessingEnabled !== false;
   const [ragSimilarityThresholdEnabled, setRagSimilarityThresholdEnabled] = useState(
     ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled,
@@ -46,6 +55,15 @@ export function ProjectSettingsSlide() {
     setProvider(String(apiSettings.provider ?? "openai"));
     setApiKey(String(apiSettings.apiKey ?? ""));
     setApiBaseUrl(String(apiSettings.baseUrl ?? ""));
+    setTemperature(String(project.defaultTemperature ?? 1));
+    setMaxTokens(String(project.defaultMaxTokens ?? 4000));
+    setSystemPrompt(String(project.defaultSystemPrompt ?? ""));
+    setSystemPromptMode(String(apiSettings.systemPromptMode ?? "full"));
+    setContextWindow(String(apiSettings.contextWindow ?? 8192));
+    setTopP(String(apiSettings.topP ?? 0.9));
+    setTopK(String(apiSettings.topK ?? 40));
+    setRepeatPenalty(String(apiSettings.repeatPenalty ?? 1.1));
+    setSeed(String(apiSettings.seed ?? -1));
     setRagSimilarityThresholdEnabled(ragSearch.similarityThresholdEnabled !== false && fallbackPostProcessingEnabled);
     setRagHeuristicEnabled(ragSearch.heuristicEnabled !== false && fallbackPostProcessingEnabled);
     setRagRerankerEnabled(ragSearch.rerankerEnabled === true);
@@ -62,9 +80,18 @@ export function ProjectSettingsSlide() {
   }, [
     project.id,
     project.defaultModel,
+    project.defaultTemperature,
+    project.defaultMaxTokens,
+    project.defaultSystemPrompt,
     apiSettings.provider,
     apiSettings.apiKey,
     apiSettings.baseUrl,
+    apiSettings.contextWindow,
+    apiSettings.topP,
+    apiSettings.topK,
+    apiSettings.repeatPenalty,
+    apiSettings.seed,
+    apiSettings.systemPromptMode,
     ragSearch.postProcessingEnabled,
     ragSearch.similarityThresholdEnabled,
     ragSearch.heuristicEnabled,
@@ -88,6 +115,15 @@ export function ProjectSettingsSlide() {
       apiProvider: provider,
       apiKey,
       apiBaseUrl,
+      defaultTemperature: Number(temperature),
+      defaultMaxTokens: Number(maxTokens),
+      defaultSystemPrompt: systemPrompt,
+      systemPromptMode,
+      contextWindow: Number(contextWindow),
+      topP: Number(topP),
+      topK: Number(topK),
+      repeatPenalty: Number(repeatPenalty),
+      seed: Number(seed),
       ragPostProcessingEnabled: ragSimilarityThresholdEnabled || ragHeuristicEnabled || ragRerankerEnabled,
       ragSimilarityThresholdEnabled,
       ragHeuristicEnabled,
@@ -104,6 +140,20 @@ export function ProjectSettingsSlide() {
       ragRerankerTimeoutMs: Number(ragRerankerTimeoutMs),
     });
     closeSlidePanel();
+  };
+
+  const changeProvider = (nextProvider: string) => {
+    setProvider(nextProvider);
+    if (nextProvider === "ollama") {
+      setModel("qwen2.5-coder:1.5b");
+      setApiBaseUrl("http://192.168.1.62:11434/api/");
+      setApiKey("");
+      setSystemPromptMode("compact");
+    } else if (nextProvider === "lmstudio") {
+      setModel("qwen/qwen3.5-9b");
+      setApiBaseUrl("http://host.docker.internal:1234/v1");
+      setApiKey("");
+    }
   };
 
   return (
@@ -127,7 +177,7 @@ export function ProjectSettingsSlide() {
           </div>
           <div>
             <div className="section-title" style={{ marginBottom: 4 }}>API Provider</div>
-            <select className="select" value={provider} onChange={(e) => setProvider(e.target.value)} style={{ width: "100%" }}>
+            <select className="select" value={provider} onChange={(e) => changeProvider(e.target.value)} style={{ width: "100%" }}>
               {PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
@@ -138,7 +188,7 @@ export function ProjectSettingsSlide() {
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={provider === "lmstudio" ? "Необязательно" : "sk-..."}
+              placeholder={provider === "lmstudio" || provider === "ollama" ? "Необязательно" : "sk-..."}
               style={{ width: "100%", boxSizing: "border-box" }}
             />
           </div>
@@ -148,7 +198,7 @@ export function ProjectSettingsSlide() {
               className="field"
               value={apiBaseUrl}
               onChange={(e) => setApiBaseUrl(e.target.value)}
-              placeholder={provider === "lmstudio" ? "http://host.docker.internal:1234/v1" : "https://api.openai.com/v1"}
+              placeholder={provider === "lmstudio" ? "http://host.docker.internal:1234/v1" : provider === "ollama" ? "http://192.168.1.62:11434/api/" : "https://api.openai.com/v1"}
               style={{ width: "100%", boxSizing: "border-box" }}
             />
             {provider === "lmstudio" && (
@@ -156,7 +206,72 @@ export function ProjectSettingsSlide() {
                 Для worker в Docker используйте host.docker.internal. API key можно оставить пустым.
               </div>
             )}
+            {provider === "ollama" && (
+              <div className="hint" style={{ marginTop: 5 }}>
+                Можно указывать адрес с `/api/` или `/v1`. Worker автоматически выберет нужный интерфейс Ollama. API key не требуется.
+              </div>
+            )}
           </div>
+        </div>
+      </div>
+
+      <div className="mini-card">
+        <div className="item-title">System Prompt</div>
+        <div className="hint" style={{ marginTop: 5 }}>
+          Compact подходит для небольших локальных моделей и Direct Q&amp;A. Full добавляет task state, workflow и каталог инструментов.
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+          <label className="section-title">Prompt mode
+            <select
+              className="select"
+              value={systemPromptMode}
+              onChange={(e) => setSystemPromptMode(e.target.value)}
+              style={{ width: "100%", marginTop: 4 }}
+            >
+              <option value="compact">Compact — простой вопрос/ответ</option>
+              <option value="full">Full — workflow и agent state</option>
+            </select>
+          </label>
+          <label className="section-title">Project system prompt
+            <textarea
+              className="field"
+              value={systemPrompt}
+              onChange={(e) => setSystemPrompt(e.target.value)}
+              placeholder="Ты полезный ассистент проекта. Отвечай кратко и выполняй запрос пользователя напрямую."
+              rows={7}
+              maxLength={12000}
+              style={{ width: "100%", boxSizing: "border-box", marginTop: 4, resize: "vertical" }}
+            />
+          </label>
+          <div className="hint">{systemPrompt.length} / 12000 символов</div>
+        </div>
+      </div>
+
+      <div className="mini-card">
+        <div className="item-title">Generation Parameters</div>
+        <div className="hint" style={{ marginTop: 5 }}>Параметры применяются ко всем ответам модели в этом проекте.</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
+          <label className="section-title">Context window
+            <input className="field" type="number" min={512} max={131072} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
+          <label className="section-title">Max output tokens
+            <input className="field" type="number" min={16} max={131072} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
+          <label className="section-title">Temperature
+            <input className="field" type="number" min={0} max={2} step={0.05} value={temperature} onChange={(e) => setTemperature(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
+          <label className="section-title">Top P
+            <input className="field" type="number" min={0} max={1} step={0.05} value={topP} onChange={(e) => setTopP(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
+          <label className="section-title">Top K
+            <input className="field" type="number" min={0} max={200} value={topK} onChange={(e) => setTopK(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
+          <label className="section-title">Repeat penalty
+            <input className="field" type="number" min={0} max={2} step={0.05} value={repeatPenalty} onChange={(e) => setRepeatPenalty(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
+          <label className="section-title">Seed (-1 = random)
+            <input className="field" type="number" min={-1} value={seed} onChange={(e) => setSeed(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          </label>
         </div>
       </div>
 

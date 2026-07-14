@@ -51,13 +51,15 @@ const {
   createWorkerExecutionContext,
 } = require("./worker-execution-context");
 const { runRagIndexJob } = require("./rag-indexer");
+const { internalApiHeaders } = require("./internal-api");
+const { requestOllamaChat } = require("./ollama-client");
 
 // ── Run activity (live status, stored in Redis, ephemeral) ───────────────────
 function reportActivity(runId, message) {
   if (!runId) return;
   fetch(`${apiBaseUrl}/runs/${runId}/activity`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalApiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ message }),
   }).catch(() => {});
 }
@@ -80,7 +82,7 @@ function logPrompt(ctx, payload) {
   };
   fetch(`${apiBaseUrl}/prompt-logs`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalApiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   }).catch(() => {}); // fire-and-forget, never block the agent
 }
@@ -216,7 +218,7 @@ function formatPortainerApprovalPlan(state = {}) {
 }
 
 async function classifyDeployApprovalWithModel(project, run, text, context = {}) {
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider) || !apiKey) {
     return "UNCLEAR";
   }
@@ -227,6 +229,7 @@ async function classifyDeployApprovalWithModel(project, run, text, context = {})
       provider,
       apiKey,
       baseUrl,
+      generation,
       instructions: [
         "Classify the user's latest message for a deployment approval gate.",
         "Return exactly one word:",
@@ -320,7 +323,7 @@ function parsePollToolResult(resultSummary) {
 // ── LLM judge for wait_condition ─────────────────────────────────────────────
 // Returns { verdict: "READY" | "NOT_READY" | "FAILED", reason: string }
 async function askLlmPollJudge({ project, pollResultText, stateJson, checkPrompt, model }) {
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider)) {
     throw new Error(`askLlmPollJudge: unsupported provider "${provider}"`);
   }
@@ -351,6 +354,7 @@ async function askLlmPollJudge({ project, pollResultText, stateJson, checkPrompt
     provider,
     apiKey,
     baseUrl,
+    generation,
     instructions,
     input,
     maxOutputTokens: 128,
@@ -369,7 +373,7 @@ const POLL_QUEUE_KEY = "agent:poll:due"; // sorted set: (runId, score=dueAtMs)
 const POLL_STATE_TTL = 3600; // 1 hour TTL for poll state
 
 async function apiGet(path) {
-  const response = await fetch(`${apiBaseUrl}${path}`);
+  const response = await fetch(`${apiBaseUrl}${path}`, { headers: internalApiHeaders() });
   if (!response.ok) {
     throw new Error(`GET ${path} failed with ${response.status}`);
   }
@@ -379,7 +383,7 @@ async function apiGet(path) {
 async function apiPost(path, body) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalApiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body)
   });
   if (!response.ok) {
@@ -392,7 +396,7 @@ async function apiPost(path, body) {
 async function apiPatch(path, body) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: internalApiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body)
   });
   if (!response.ok) {
@@ -1613,6 +1617,24 @@ function buildInstructions(run, project, options = {}) {
     : hasTask;
   // Tool catalog for non-system servers (passed from maybeExecuteMcpTool)
   const toolCatalog = Array.isArray(options.toolCatalog) ? options.toolCatalog : [];
+  const apiSettings = project?.projectMemory?.preferencesJson?.apiSettings || {};
+  const systemPromptMode = String(apiSettings.systemPromptMode || "full").trim().toLowerCase();
+
+  if (systemPromptMode === "compact") {
+    if (String(run.systemPromptSnapshot || "").trim()) {
+      parts.push(String(run.systemPromptSnapshot).trim());
+    } else {
+      parts.push("You are a helpful project assistant. Answer the latest user request directly and concisely.");
+    }
+    if (extraContextBlocks.length) {
+      parts.push(`Relevant context:\n${extraContextBlocks.join("\n\n")}`);
+    }
+    parts.push(
+      "Give the user a normal text answer. Do not output TASK_STATE, TASK_STEP_UPDATE, workflow metadata, or planning status. "
+      + "Do not claim that a file or external action was completed unless the provided tool context confirms it."
+    );
+    return parts.filter(Boolean).join("\n\n");
+  }
 
   if (run.systemPromptSnapshot) {
     parts.push(run.systemPromptSnapshot);
@@ -2057,7 +2079,7 @@ function buildMcpAuditBlock(toolCall, toolOutcome) {
   return lines.join("\n");
 }
 
-async function maybeExecuteMcpTool(run, messages, project, provider, apiKey, baseUrl) {
+async function maybeExecuteMcpTool(run, messages, project, provider, apiKey, baseUrl, generation) {
   const allServers = getAllMcpServers(project);
   if (!allServers.length) {
     return null;
@@ -2085,6 +2107,7 @@ async function maybeExecuteMcpTool(run, messages, project, provider, apiKey, bas
     provider,
     apiKey,
     baseUrl,
+    generation,
     instructions: buildMcpToolPlannerInstructions(run, project, toolCatalog, messages),
     input: buildInputMessages(messages),
     maxOutputTokens: 500,
@@ -2154,6 +2177,20 @@ async function maybeExecuteMcpTool(run, messages, project, provider, apiKey, bas
   }
 }
 
+function hasExplicitMcpIntent(messages) {
+  const latestUserText = [...(Array.isArray(messages) ? messages : [])]
+    .reverse()
+    .find((message) => message?.role === "user")?.contentText || "";
+  const text = String(latestUserText).trim().toLowerCase();
+  if (!text) return false;
+  return (
+    /https?:\/\//i.test(text)
+    || /\b(mcp|docker|portainer|rag|url|website|web)\b/i.test(text)
+    || /\b(файл|файлы|папк|директор|проект|код|интернет|сайт|контейнер|образ|стек|сервер)\w*/i.test(text)
+    || /\b(найди|найти|поищи|поиск|прочитай|прочесть|открой|покажи|список|создай|запиши|сохрани|измени|удали|запусти|проверь)\w*/i.test(text)
+  );
+}
+
 function cleanSingleLine(value, maxLength = 180) {
   return String(value || "")
     .replace(/\s+/g, " ")
@@ -2214,13 +2251,15 @@ function normalizeCurrentStep(value, fallback = "") {
 
 function stripTaskStateBlock(text) {
   return String(text || "")
-    .replace(/\n?\[TASK_STATE\][\s\S]*?\[\/TASK_STATE\]\n?/gm, "\n")
-    .replace(/\n?\[TASK_STEP_UPDATE\][\s\S]*?\[\/TASK_STEP_UPDATE\]\n?/gm, "\n")
+    .replace(/\n?\[TASK_STATE\][\s\S]*?\[\/TASK_STATE\]\n?/gim, "\n")
+    .replace(/\n?\[TASK_STEP_UPDATE\][\s\S]*?\[\/TASK_STEP_UPDATE\]\n?/gim, "\n")
+    .replace(/\n?\[TASK_STATE\][\s\S]*$/im, "\n")
+    .replace(/\n?\[TASK_STEP_UPDATE\][\s\S]*$/im, "\n")
     .trim();
 }
 
 function parseTaskStateBlock(text) {
-  const match = String(text || "").match(/\[TASK_STATE\]([\s\S]*?)\[\/TASK_STATE\]/m);
+  const match = String(text || "").match(/\[TASK_STATE\]([\s\S]*?)\[\/TASK_STATE\]/im);
   if (!match) {
     return null;
   }
@@ -2242,7 +2281,7 @@ function parseTaskStateBlock(text) {
 }
 
 function extractTaggedBlock(text, tagName) {
-  const match = String(text || "").match(new RegExp(`\\[${tagName}\\]([\\s\\S]*?)\\[\\/${tagName}\\]`, "m"));
+  const match = String(text || "").match(new RegExp(`\\[${tagName}\\]([\\s\\S]*?)\\[\\/${tagName}\\]`, "im"));
   if (!match) {
     return "";
   }
@@ -2656,7 +2695,7 @@ async function generateModelDecompositionPlan(run, project, laneDispatch, messag
   const fallbackPlan = laneDispatch?.decompositionPlan && typeof laneDispatch.decompositionPlan === "object"
     ? laneDispatch.decompositionPlan
     : { strategy: "decompose", reason: "Heuristic fallback plan.", tasks: [] };
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider) || !apiKey) {
     return {
       ok: false,
@@ -2701,6 +2740,7 @@ async function generateModelDecompositionPlan(run, project, laneDispatch, messag
       provider,
       apiKey,
       baseUrl,
+      generation,
       instructions,
       input: [{
         role: "user",
@@ -3143,13 +3183,50 @@ function buildInputMessages(messages) {
     .filter((item) => item.role === "user" || item.role === "assistant")
     .map((item) => ({
       role: item.role,
-      content: item.contentText
-    }));
+      content: item.role === "assistant"
+        ? stripTaskStateBlock(item.contentText)
+        : String(item.contentText || "").trim()
+    }))
+    .filter((item) => item.content);
 }
 
-async function requestOpenAIResponse({ model, provider = "openai", apiKey, baseUrl, instructions, input, maxOutputTokens, _logCtx }) {
+async function requestOpenAIResponse({ model, provider = "openai", apiKey, baseUrl, instructions, input, maxOutputTokens, generation = {}, metrics, _logCtx }) {
   const t0 = Date.now();
   const requestedMaxOutputTokens = Number(maxOutputTokens) || 0;
+  if (provider === "ollama") {
+    const result = await requestOllamaChat({
+      baseUrl,
+      model,
+      instructions,
+      input,
+      maxOutputTokens: requestedMaxOutputTokens,
+      generation,
+    });
+    if (_logCtx) {
+      logPrompt(_logCtx, {
+        model,
+        instructions,
+        input,
+        response: result.text,
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        durationMs: Date.now() - t0,
+      });
+    }
+    if (metrics && typeof metrics === "object") {
+      Object.assign(metrics, {
+        provider,
+        model,
+        durationMs: result.usage.totalDurationMs || Date.now() - t0,
+        promptDurationMs: result.usage.promptDurationMs,
+        generationDurationMs: result.usage.generationDurationMs,
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        totalTokens: Number(result.usage.inputTokens || 0) + Number(result.usage.outputTokens || 0),
+      });
+    }
+    return result.text;
+  }
   const effectiveMaxOutputTokens = provider === "lmstudio"
     ? Math.max(requestedMaxOutputTokens || 512, 512)
     : requestedMaxOutputTokens || undefined;
@@ -3164,6 +3241,8 @@ async function requestOpenAIResponse({ model, provider = "openai", apiKey, baseU
       instructions,
       input,
       max_output_tokens: effectiveMaxOutputTokens,
+      ...(Number.isFinite(Number(generation.temperature)) ? { temperature: Number(generation.temperature) } : {}),
+      ...(Number.isFinite(Number(generation.topP)) ? { top_p: Number(generation.topP) } : {}),
     })
   });
 
@@ -3197,12 +3276,25 @@ async function requestOpenAIResponse({ model, provider = "openai", apiKey, baseU
     });
   }
 
+  if (metrics && typeof metrics === "object") {
+    const inputTokens = payload.usage?.input_tokens;
+    const outputTokens = payload.usage?.output_tokens;
+    Object.assign(metrics, {
+      provider,
+      model,
+      durationMs: Date.now() - t0,
+      inputTokens,
+      outputTokens,
+      totalTokens: Number(inputTokens || 0) + Number(outputTokens || 0),
+    });
+  }
+
   return outputText.trim();
 }
 
 async function generateAssistantReply(run, messages, project, options = {}) {
   const resolvedProject = project || await apiGet(`/projects/${run.projectId}`);
-  const { provider, apiKey, baseUrl } = extractApiSettings(resolvedProject);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(resolvedProject);
   const executionPlan = resolveExecutionPlan(run, resolvedProject);
   const preludeRouteOutcome = options.preludeRouteOutcome || null;
   const routedLaneSource = String(
@@ -3219,7 +3311,7 @@ async function generateAssistantReply(run, messages, project, options = {}) {
   });
 
   if (!isOpenAICompatibleProvider(provider)) {
-    throw new Error(`Unsupported API provider: ${provider}. Use openai or lmstudio.`);
+    throw new Error(`Unsupported API provider: ${provider}. Use openai, lmstudio or ollama.`);
   }
 
   if (!apiKey) {
@@ -3231,7 +3323,7 @@ async function generateAssistantReply(run, messages, project, options = {}) {
     throw new Error("No user or assistant messages available for model input.");
   }
 
-  if (laneDispatch.executionBackend === "sdk") {
+  if (laneDispatch.executionBackend === "sdk" && provider !== "ollama") {
     reportActivity(run.id, `⚙ Выполняю через Agents SDK (${laneDispatch.lane || "general"})...`);
     const sdkResult = laneDispatch.executionStrategy === "decompose"
       ? await executeDecompositionPlan(run, resolvedProject, laneDispatch, messages)
@@ -3256,7 +3348,21 @@ async function generateAssistantReply(run, messages, project, options = {}) {
   }
 
   reportActivity(run.id, "⚙ Думаю...");
-  const mcpExecution = await maybeExecuteMcpTool(run, messages, resolvedProject, provider, apiKey, baseUrl);
+  const workflowNodes = executionPlan?.workflowGraph?.nodes || [];
+  const isDirectAnswerWorkflow = executionPlan?.engine === "workflow"
+    && !workflowNodes.some((node) => ["agent_loop", "llm_router", "mcp_tool"].includes(node.type))
+    && !workflowNodes.some((node) => String(node.stage || "").trim() === "planning");
+  const mcpExecution = isDirectAnswerWorkflow && !hasExplicitMcpIntent(messages)
+    ? null
+    : await maybeExecuteMcpTool(
+        run,
+        messages,
+        resolvedProject,
+        provider,
+        apiKey,
+        baseUrl,
+        generation,
+      );
   const directToolReply = buildDirectToolSuccessReply(run, mcpExecution);
   if (directToolReply) {
     return {
@@ -3301,14 +3407,17 @@ async function generateAssistantReply(run, messages, project, options = {}) {
   });
 
   reportActivity(run.id, "⚙ Формирую ответ...");
+  const modelMetrics = {};
   const rawReply = await requestOpenAIResponse({
     model: run.model || resolvedProject.defaultModel || "gpt-4.1-mini",
     provider,
     apiKey,
     baseUrl,
+    generation,
     instructions,
     input,
     maxOutputTokens: run.maxTokens || resolvedProject.defaultMaxTokens || undefined,
+    metrics: modelMetrics,
     _logCtx: { projectId: run.projectId, runId: run.id, branchId: run.branchId, chatId: run.chatId, step: "main_agent" },
   });
 
@@ -3319,13 +3428,14 @@ async function generateAssistantReply(run, messages, project, options = {}) {
       mcpExecution?.auditText || "",
     ].filter(Boolean).join("\n\n"),
     executionPlan,
+    modelMetrics,
   };
 }
 
 async function executeWorkflowSubagent(project, params = {}) {
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider)) {
-    throw new Error(`Unsupported API provider for subagent: ${provider}. Use openai or lmstudio.`);
+    throw new Error(`Unsupported API provider for subagent: ${provider}. Use openai, lmstudio or ollama.`);
   }
   if (!apiKey) {
     throw new Error("Project API key is not configured.");
@@ -3378,6 +3488,7 @@ async function executeWorkflowSubagent(project, params = {}) {
     provider,
     apiKey,
     baseUrl,
+    generation,
     instructions,
     input,
     maxOutputTokens: params.maxOutputTokens || 800,
@@ -3434,6 +3545,7 @@ async function executeWorkflowAgentLoop(project, params = {}) {
     messages: rawMessages,
     workflowState: stateJson,
   });
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
 
   if (laneDispatch.executionBackend === "blocked") {
     const finalText = "Нужно уточнение от пользователя перед выполнением этой ветки workflow.";
@@ -3450,7 +3562,7 @@ async function executeWorkflowAgentLoop(project, params = {}) {
     };
   }
 
-  if (laneDispatch.executionBackend === "sdk") {
+  if (laneDispatch.executionBackend === "sdk" && provider !== "ollama") {
     const sdkMessages = normalizeSdkMessages(rawMessages, inputMessages);
     const runId = run.id;
     reportActivity(runId, `⚙ Запускаю Agents SDK (${laneDispatch.lane || "general"})...`);
@@ -3467,9 +3579,8 @@ async function executeWorkflowAgentLoop(project, params = {}) {
     return buildSdkExecutionResult(laneDispatch, sdkResult);
   }
 
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider)) {
-    throw new Error(`Unsupported API provider for agent loop: ${provider}. Use openai or lmstudio.`);
+    throw new Error(`Unsupported API provider for agent loop: ${provider}. Use openai, lmstudio or ollama.`);
   }
   if (!apiKey) {
     throw new Error("Project API key is not configured.");
@@ -3536,8 +3647,10 @@ async function executeWorkflowAgentLoop(project, params = {}) {
 
   const result = await runAgentLoop({
     model: params.model || project.defaultModel || "gpt-4.1-mini",
+    provider,
     apiKey,
     baseUrl,
+    generation,
     instructions,
     inputMessages,
     project,
@@ -3562,9 +3675,9 @@ async function executeWorkflowAgentLoop(project, params = {}) {
 }
 
 async function executeWorkflowRouter(project, params = {}) {
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
   if (!isOpenAICompatibleProvider(provider)) {
-    throw new Error(`Unsupported API provider for llm_router: ${provider}. Use openai or lmstudio.`);
+    throw new Error(`Unsupported API provider for llm_router: ${provider}. Use openai, lmstudio or ollama.`);
   }
   if (!apiKey) {
     throw new Error("Project API key is not configured.");
@@ -3607,6 +3720,7 @@ async function executeWorkflowRouter(project, params = {}) {
     provider,
     apiKey,
     baseUrl,
+    generation,
     prompt: params.prompt || "",
     routes: params.routes || [],
     inputMessages,
@@ -3759,10 +3873,10 @@ function shouldRunValidation(taskState, reply) {
 }
 
 async function validateAssistantResult(run, project, messages, assistantReply) {
-  const { provider, apiKey, baseUrl } = extractApiSettings(project);
+  const { provider, apiKey, baseUrl, generation } = extractApiSettings(project);
 
   if (!isOpenAICompatibleProvider(provider)) {
-    throw new Error(`Unsupported API provider: ${provider}. Use openai or lmstudio.`);
+    throw new Error(`Unsupported API provider: ${provider}. Use openai, lmstudio or ollama.`);
   }
 
   if (!apiKey) {
@@ -3792,6 +3906,7 @@ async function validateAssistantResult(run, project, messages, assistantReply) {
     provider,
     apiKey,
     baseUrl,
+    generation,
     instructions,
     input: validationInput,
     maxOutputTokens: Math.min(run.maxTokens || project.defaultMaxTokens || 1200, 1600),
@@ -4036,13 +4151,26 @@ async function loop() {
             workerPhase: "failed",
             errorText: error.message
           });
+          const failedRun = await apiGet(`/runs/${parsed.runId}`).catch(() => null);
+          if (failedRun?.taskId) {
+            await apiPatch(`/tasks/${failedRun.taskId}`, {
+              status: "failed",
+              stage: "failed",
+              currentStep: "Run failed. Resolve the error before retrying.",
+              expectedAction: "investigate_run_failure",
+              resultSummary: String(error.message || "Run failed").slice(0, 1200),
+            }).catch(() => {});
+          }
         } catch (patchError) {
           console.error("worker failed to patch run status", patchError);
         }
       }
     } finally {
       if (parsed?.runId) {
-        fetch(`${apiBaseUrl}/runs/${parsed.runId}/activity`, { method: "DELETE" }).catch(() => {});
+        fetch(`${apiBaseUrl}/runs/${parsed.runId}/activity`, {
+          method: "DELETE",
+          headers: internalApiHeaders(),
+        }).catch(() => {});
       }
     }
   }

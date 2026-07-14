@@ -1,0 +1,66 @@
+FROM node:20-bullseye-slim AS web-build
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build:react
+
+FROM node:20-bullseye-slim AS api-build
+WORKDIR /build/api
+COPY api/package.json api/package-lock.json ./
+RUN npm ci
+COPY api/prisma ./prisma
+RUN npm run prisma:generate
+COPY api/nest-cli.json api/tsconfig.json ./
+COPY api/src ./src
+RUN npm run build
+
+FROM node:20-bullseye-slim AS worker-dependencies
+WORKDIR /build/worker
+COPY worker/package.json worker/package-lock.json ./
+RUN npm ci --omit=dev
+
+FROM node:20-bullseye-slim AS browser-dependencies
+WORKDIR /build/browser-mcp
+COPY docker/browser-mcp/package.json ./
+RUN npm install --omit=dev
+
+FROM node:20-bullseye-slim AS runtime
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    chromium \
+    fonts-liberation \
+    openssl \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV NODE_ENV=production \
+    CHROMIUM_PATH=/usr/bin/chromium
+
+WORKDIR /opt/agentblade
+
+COPY --from=web-build /build/web/dist ./web/dist
+COPY web/server.js ./web/server.js
+
+COPY --from=api-build /build/api/dist ./api/dist
+COPY --from=api-build /build/api/node_modules ./api/node_modules
+COPY api/package.json api/package-lock.json ./api/
+COPY api/prisma ./api/prisma
+COPY api/docker-entrypoint.production.sh ./api/docker-entrypoint.production.sh
+
+COPY worker/ ./worker/
+COPY --from=worker-dependencies /build/worker/node_modules ./worker/node_modules
+
+COPY docker/sandbox-runner/server.js ./sandbox/server.js
+
+COPY docker/browser-mcp/server.js docker/browser-mcp/package.json ./browser-mcp/
+COPY --from=browser-dependencies /build/browser-mcp/node_modules ./browser-mcp/node_modules
+
+COPY docker/agentblade-entrypoint.sh /usr/local/bin/agentblade
+RUN chmod +x /usr/local/bin/agentblade ./api/docker-entrypoint.production.sh \
+  && mkdir -p /workspaces
+
+EXPOSE 3000 4000 4010 4020
+ENTRYPOINT ["agentblade"]
+CMD ["web"]

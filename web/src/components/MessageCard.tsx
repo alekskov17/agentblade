@@ -16,6 +16,13 @@ export function MessageCard({ message }: Props) {
   const isWorkflowWaiting = kind === "workflow_waiting";
   const isWorkflowBlocked = kind === "workflow_blocked";
   const isValidation = kind === "validation";
+  const modelMetrics = message.metadataJson?.modelMetrics;
+
+  const formatDuration = (durationMs?: number) => {
+    if (!Number.isFinite(Number(durationMs))) return "";
+    const value = Number(durationMs);
+    return value < 1000 ? `${Math.round(value)} мс` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} с`;
+  };
 
   const background = isUser
     ? "var(--bg2, #1e2a38)"
@@ -85,6 +92,16 @@ export function MessageCard({ message }: Props) {
       <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.6 }}>
         {message.contentText}
       </div>
+
+      {!isUser && modelMetrics && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 12px", marginTop: 9, paddingTop: 7, borderTop: "1px solid var(--border)", fontSize: 11, opacity: 0.58 }}>
+          {modelMetrics.durationMs !== undefined && <span>Ответ: {formatDuration(modelMetrics.durationMs)}</span>}
+          {modelMetrics.inputTokens !== undefined && <span>Вход: {modelMetrics.inputTokens} токенов</span>}
+          {modelMetrics.outputTokens !== undefined && <span>Выход: {modelMetrics.outputTokens} токенов</span>}
+          {modelMetrics.totalTokens !== undefined && <span>Всего: {modelMetrics.totalTokens} токенов</span>}
+          {modelMetrics.model && <span>{modelMetrics.model}</span>}
+        </div>
+      )}
 
       <style>{`.message-card:hover .message-actions { opacity: 1 !important; }`}</style>
     </div>

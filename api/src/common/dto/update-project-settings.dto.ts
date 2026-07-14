@@ -1,11 +1,70 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 
 export class UpdateProjectSettingsDto {
   @IsOptional()
   @IsString()
   @Length(2, 120)
   defaultModel?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(2)
+  defaultTemperature?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(16)
+  @Max(131072)
+  defaultMaxTokens?: number;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 12000)
+  defaultSystemPrompt?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['compact', 'full'])
+  systemPromptMode?: 'compact' | 'full';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(512)
+  @Max(131072)
+  contextWindow?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  topP?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(200)
+  topK?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(2)
+  repeatPenalty?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(-1)
+  @Max(2147483647)
+  seed?: number;
 
   @IsOptional()
   @IsString()

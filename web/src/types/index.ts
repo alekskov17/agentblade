@@ -4,6 +4,9 @@ export interface Project {
   slug: string;
   description?: string;
   defaultModel: string;
+  defaultTemperature: number | string;
+  defaultMaxTokens: number;
+  defaultSystemPrompt?: string;
   apiProvider?: string;
   policyMode: string;
   defaultContextStrategy: string;
@@ -28,6 +31,17 @@ export interface ProjectMemory {
     invariants?: string;
   };
   preferencesJson?: {
+    apiSettings?: {
+      provider?: string;
+      apiKey?: string;
+      baseUrl?: string;
+      contextWindow?: number;
+      topP?: number;
+      topK?: number;
+      repeatPenalty?: number;
+      seed?: number;
+      systemPromptMode?: "compact" | "full";
+    };
     workingRules?: string;
     responseStyle?: string;
     ragSearch?: {
@@ -89,6 +103,19 @@ export interface Message {
   branchId?: string;
   chatId?: string;
   createdAt: string;
+  tokenCountEstimate?: number | null;
+  metadataJson?: {
+    modelMetrics?: {
+      provider?: string;
+      model?: string;
+      durationMs?: number;
+      promptDurationMs?: number;
+      generationDurationMs?: number;
+      inputTokens?: number;
+      outputTokens?: number;
+      totalTokens?: number;
+    };
+  };
 }
 
 export interface Run {

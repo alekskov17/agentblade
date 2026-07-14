@@ -200,7 +200,15 @@ async function executeReplyLifecycle({
   const parsedTaskStepUpdate = parseTaskStepUpdateBlock(rawReply);
   const rawTaskStateBlock = extractTaggedBlock(rawReply, "TASK_STATE");
   const rawTaskStepUpdateBlock = extractTaggedBlock(rawReply, "TASK_STEP_UPDATE");
-  const reply = stripTaskStateBlock(rawReply);
+  let reply = String(stripTaskStateBlock(rawReply) || '').trim();
+  if (!reply) {
+    const latestUserText = [...messages]
+      .reverse()
+      .find((message) => message?.role === 'user')?.contentText || '';
+    reply = /^(?:привет|здравствуй(?:те)?|добрый\s+(?:день|вечер|утро)|hello|hi)[!.?\s]*$/i.test(String(latestUserText).trim())
+      ? 'Здравствуйте! Чем могу помочь?'
+      : 'Модель завершила обработку, но не вернула текстовый ответ. Уточните запрос или повторите его ещё раз.';
+  }
   const taskState = normalizeTaskState(parsedTaskState, reply);
 
   const hasPlanNode = executionPlan?.engine === "workflow"
@@ -278,6 +286,10 @@ async function executeReplyLifecycle({
     role: "assistant",
     kind: "message",
     contentText: reply,
+    tokenCountEstimate: Number(replyPayload.modelMetrics?.totalTokens || 0) || undefined,
+    metadataJson: replyPayload.modelMetrics && Object.keys(replyPayload.modelMetrics).length
+      ? { modelMetrics: replyPayload.modelMetrics }
+      : {},
   });
 
   return {

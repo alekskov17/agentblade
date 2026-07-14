@@ -2,6 +2,7 @@ const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
 const { PDFParse } = require("pdf-parse");
+const { internalApiHeaders } = require("./internal-api");
 
 const apiBaseUrl = process.env.API_BASE_URL || "http://api:4000/api";
 const workspaceRoot = process.env.WORKSPACE_ROOT || "/workspaces";
@@ -32,7 +33,7 @@ const LANGUAGE_BY_EXT = {
 };
 
 async function apiGet(p) {
-  const res = await fetch(`${apiBaseUrl}${p}`);
+  const res = await fetch(`${apiBaseUrl}${p}`, { headers: internalApiHeaders() });
   if (!res.ok) throw new Error(`GET ${p} failed: ${res.status}`);
   return res.json();
 }
@@ -40,7 +41,7 @@ async function apiGet(p) {
 async function apiPost(p, body) {
   const res = await fetch(`${apiBaseUrl}${p}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalApiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   if (!res.ok) {

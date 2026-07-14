@@ -38,7 +38,7 @@ export class MessagesService {
         contentText: input.contentText,
         seqNo: nextSeqNo,
         tokenCountEstimate: input.tokenCountEstimate ?? null,
-        metadataJson: {},
+        metadataJson: (input.metadataJson ?? {}) as Prisma.InputJsonValue,
       },
     });
 

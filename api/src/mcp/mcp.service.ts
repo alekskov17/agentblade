@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -152,8 +154,9 @@ export class McpService {
 
   private createTransport(server: ProjectMcpServerConfig) {
     if (server.transport === 'stdio') {
+      const command = this.resolveStdioCommand(server);
       return new StdioClientTransport({
-        command: server.command!,
+        command,
         ...(server.args ? { args: server.args } : {}),
         ...(server.cwd ? { cwd: server.cwd } : {}),
         ...(server.env ? { env: server.env } : {}),
@@ -170,6 +173,16 @@ export class McpService {
     return new StreamableHTTPClientTransport(new URL(server.url!), {
       requestInit: server.headers ? { headers: server.headers } : undefined,
     });
+  }
+
+  private resolveStdioCommand(server: ProjectMcpServerConfig) {
+    const configuredCommand = server.command!;
+    if (!server.name.toLowerCase().includes('filesystem') || existsSync(configuredCommand)) {
+      return configuredCommand;
+    }
+
+    const bundledCommand = resolve(process.cwd(), 'node_modules/.bin/mcp-server-filesystem');
+    return existsSync(bundledCommand) ? bundledCommand : configuredCommand;
   }
 
   private describeTarget(server: ProjectMcpServerConfig) {

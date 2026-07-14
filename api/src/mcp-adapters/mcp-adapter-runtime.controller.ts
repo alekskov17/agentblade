@@ -1,6 +1,8 @@
 import { Controller, Delete, Get, Param, Post, Req, Res } from '@nestjs/common';
+import { Public } from '../auth/public.decorator';
 import { McpAdapterRuntimeService } from './mcp-adapter-runtime.service';
 
+@Public()
 @Controller('mcp-adapters')
 export class McpAdapterRuntimeController {
   constructor(private readonly runtimeService: McpAdapterRuntimeService) {}

@@ -1,0 +1,6 @@
+services:
+  agentblade:
+    image: ${REGISTRY_PREFIX:-registry.agentblade.ru}/agentblade:${IMAGE_TAG:-local_llm}
+    build:
+      context: .
+      dockerfile: Dockerfile.production

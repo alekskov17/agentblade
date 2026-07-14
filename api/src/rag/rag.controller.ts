@@ -13,6 +13,7 @@ import { RagService } from './rag.service';
 import { ExternalRagApiKeyGuard } from './external-rag-api-key.guard';
 import { UpdateExternalRagProjectKeyDto } from '../common/dto/update-external-rag-project-key.dto';
 import { UpdateRagProjectMetadataDto } from '../common/dto/update-rag-project-metadata.dto';
+import { Public } from '../auth/public.decorator';
 
 @Controller('rag')
 export class RagController {
@@ -108,12 +109,14 @@ export class RagController {
   }
 
   @UseGuards(ExternalRagApiKeyGuard)
+  @Public()
   @Post('external/projects/upsert')
   async upsertExternalProject(@Body() body: UpsertExternalRagProjectDto) {
     return this.ragService.upsertExternalProject(body);
   }
 
   @UseGuards(ExternalRagApiKeyGuard)
+  @Public()
   @Post('external/projects/:projectId/files')
   async ingestExternalFile(
     @Param('projectId') projectId: string,
@@ -123,6 +126,7 @@ export class RagController {
   }
 
   @UseGuards(ExternalRagApiKeyGuard)
+  @Public()
   @Post('external/projects/:projectId/files/batch')
   async ingestExternalFilesBatch(
     @Param('projectId') projectId: string,
@@ -132,6 +136,7 @@ export class RagController {
   }
 
   @UseGuards(ExternalRagApiKeyGuard)
+  @Public()
   @Post('external/projects/:projectId/files/deleted')
   async deleteExternalFiles(
     @Param('projectId') projectId: string,
@@ -141,6 +146,7 @@ export class RagController {
   }
 
   @UseGuards(ExternalRagApiKeyGuard)
+  @Public()
   @Post('external/projects/:projectId/search')
   async searchExternalProject(
     @Param('projectId') projectId: string,

@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, Length, Min } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, Length, Min } from 'class-validator';
 
 export class CreateMessageDto {
   @IsString()
@@ -23,4 +23,8 @@ export class CreateMessageDto {
   @IsInt()
   @Min(0)
   tokenCountEstimate?: number;
+
+  @IsOptional()
+  @IsObject()
+  metadataJson?: Record<string, unknown>;
 }

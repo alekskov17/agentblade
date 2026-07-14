@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
 import { QueueModule } from './queue/queue.module';
 import { HealthModule } from './health/health.module';
@@ -16,6 +17,8 @@ import { ScheduledJobsModule } from './scheduled-jobs/scheduled-jobs.module';
 import { SummaryModule } from './summary/summary.module';
 import { RagModule } from './rag/rag.module';
 import { PromptLogsModule } from './prompt-logs/prompt-logs.module';
+import { AuthModule } from './auth/auth.module';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
 
 @Module({
   imports: [
@@ -36,6 +39,8 @@ import { PromptLogsModule } from './prompt-logs/prompt-logs.module';
     SummaryModule,
     RagModule,
     PromptLogsModule,
+    AuthModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }],
 })
 export class AppModule {}

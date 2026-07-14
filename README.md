@@ -154,6 +154,21 @@ Worker поддерживает LM Studio через OpenAI-compatible API. В L
 использовать параллельно в разных проектах. Worker обращается к LM Studio через
 `/v1/responses`; MCP-инструменты по-прежнему исполняются самим worker.
 
+### Локальная модель через Ollama
+
+В `Project Settings` выберите провайдер `ollama`. Для текущего локального сервера:
+
+- Model: `qwen2.5-coder:1.5b`;
+- API Base URL: `http://192.168.1.62:11434/api/`;
+- API Key: пустой;
+- Context window: `8192` (модель поддерживает до `32768`);
+- Temperature: `0.2` для задач программирования.
+
+При выборе провайдера Ollama UI автоматически подставляет модель и адрес. Worker
+использует нативный `/api/chat`, поэтому параметры context window, max output
+tokens, temperature, top-p, top-k, repeat penalty и seed реально передаются в
+Ollama. Для production замените `OLLAMA_LLM_BASE_URL` или адрес в настройках проекта.
+
 1. Поднять окружение:
 
 ```bash

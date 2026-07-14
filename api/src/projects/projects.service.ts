@@ -406,6 +406,12 @@ export class ProjectsService {
         ...(input.apiProvider !== undefined ? { provider: input.apiProvider } : {}),
         ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
         ...(input.apiBaseUrl !== undefined ? { baseUrl: input.apiBaseUrl } : {}),
+        ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
+        ...(input.topP !== undefined ? { topP: input.topP } : {}),
+        ...(input.topK !== undefined ? { topK: input.topK } : {}),
+        ...(input.repeatPenalty !== undefined ? { repeatPenalty: input.repeatPenalty } : {}),
+        ...(input.seed !== undefined ? { seed: input.seed } : {}),
+        ...(input.systemPromptMode !== undefined ? { systemPromptMode: input.systemPromptMode } : {}),
       },
       ragSearch: {
         ...((currentPreferences.ragSearch ?? {}) as Record<string, unknown>),
@@ -471,6 +477,11 @@ export class ProjectsService {
       where: { id },
       data: {
         ...(input.defaultModel !== undefined ? { defaultModel: input.defaultModel } : {}),
+        ...(input.defaultTemperature !== undefined
+          ? { defaultTemperature: new Prisma.Decimal(input.defaultTemperature) }
+          : {}),
+        ...(input.defaultMaxTokens !== undefined ? { defaultMaxTokens: input.defaultMaxTokens } : {}),
+        ...(input.defaultSystemPrompt !== undefined ? { defaultSystemPrompt: input.defaultSystemPrompt } : {}),
         ...(input.userProfileId !== undefined
           ? { userProfileId: input.userProfileId || null }
           : {}),

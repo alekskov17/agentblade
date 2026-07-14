@@ -1,6 +1,8 @@
 import { Controller, Delete, Get, Post, Req, Res } from '@nestjs/common';
+import { Public } from '../auth/public.decorator';
 import { RagMcpService } from './rag-mcp.service';
 
+@Public()
 @Controller('mcp/system/rag')
 export class RagMcpController {
   constructor(private readonly ragMcpService: RagMcpService) {}

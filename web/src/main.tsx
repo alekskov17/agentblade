@@ -5,6 +5,7 @@ import App from "./App";
 import { WorkflowBuilderPage } from "./pages/WorkflowBuilderPage";
 import { PromptLogsPage } from "./pages/PromptLogsPage";
 import { RagProjectsPage } from "./pages/RagProjectsPage";
+import { AuthGate } from "./components/AuthGate";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,7 +31,7 @@ const Page = pathname.startsWith("/workflow-builder")
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <Page />
+      <AuthGate><Page /></AuthGate>
     </QueryClientProvider>
   </StrictMode>,
 );

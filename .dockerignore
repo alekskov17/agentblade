@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+**/.DS_Store
+**/node_modules
+**/dist
+**/*.log
+portainer-templates
+Dockerfile*
+docker-compose*.yml
+README.md

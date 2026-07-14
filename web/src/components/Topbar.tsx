@@ -1,6 +1,7 @@
 import { useProjects } from "@/hooks/useProjects";
 import { useAppStore } from "@/store";
 import { Plus } from "lucide-react";
+import { CurrentUserBadge } from "@/components/AuthGate";
 
 export function Topbar() {
   const { data: projects = [], isLoading } = useProjects();
@@ -47,6 +48,7 @@ export function Topbar() {
       </nav>
 
       <div className="topbar-actions">
+        <CurrentUserBadge />
         <a
           href={selectedProjectId ? `/rag-projects?projectId=${selectedProjectId}` : "/rag-projects"}
           style={{ fontSize: 12, padding: "4px 10px", textDecoration: "none" }}
